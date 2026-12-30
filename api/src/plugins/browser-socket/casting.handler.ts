@@ -24,17 +24,14 @@ export async function handleCastSession(
   sessionService: SessionService,
   params: Record<string, string> | undefined,
 ): Promise<void> {
-  const id = request.url?.split("/sessions/")[1].split("/cast")[0];
-
-  if (!id) {
-    console.error("Cast Session ID not found");
-    socket.destroy();
-    return;
-  }
+  // The UI and the debug page connect to /v1/sessions/cast, which has no session ID and
+  // means the active session. An ID in the path must still match that session.
+  const path = request.url?.split("?", 1)[0] ?? "";
+  const id = path.match(/\/sessions\/([^/]+)\/cast$/)?.[1];
 
   const session = await sessionService.activeSession;
-  if (!session || session.id !== id) {
-    console.error(`Cast Session ${id} not found`);
+  if (!session || (id !== undefined && session.id !== id)) {
+    console.error(`Cast Session ${id ?? "(active)"} not found`);
     socket.destroy();
     return;
   }
