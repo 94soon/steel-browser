@@ -7,7 +7,7 @@ steel-browser의 API에는 인증이 없습니다. 그래서 이 설정은 포�
 
 ## 필요한 것
 
-- Ubuntu 24.04 서버 (메모리 4GB, 디스크 20GB 이상, x86_64)
+- Ubuntu 24.04 서버 (메모리 4GB, 디스크 20GB 이상, x86_64 또는 ARM)
 - Tailscale 계정, 그리고 접속할 PC나 휴대폰에 설치한 Tailscale 앱
 
 ## 설치
