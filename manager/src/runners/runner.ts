@@ -1,6 +1,8 @@
 export interface Endpoint {
   host: string;
   port: number;
+  /** Sent with every request to this endpoint. Pages in the browser don't know them. */
+  headers?: Record<string, string>;
 }
 
 export interface BrowserEndpoints {

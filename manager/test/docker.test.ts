@@ -72,11 +72,28 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
 
     const browsers = await Promise.all([connect(first), connect(second)]);
     const pages = await Promise.all(browsers.map(async (browser) => (await browser.pages())[0]!));
-    // Each container's own nginx page serves as a site to set a cookie on.
-    await Promise.all(pages.map((page) => page.goto("http://localhost:3000/v1/health")));
+    // The only site that a test without internet access has is the container itself.
+    const site = "http://localhost:3000/ui-test";
+    await Promise.all(pages.map((page) => page.goto(site)));
     await pages[0]!.evaluate(() => void (document.cookie = "user=first"));
     expect(await pages[0]!.evaluate(() => document.cookie)).toBe("user=first");
     expect(await pages[1]!.evaluate(() => document.cookie)).toBe("");
+
+    // A page can't use the API of its own container, which would give it every site's cookies.
+    const fromPage = await pages[0]!.evaluate(async (id) => {
+      const status = async (url: string) =>
+        (await fetch(url).catch(() => null))?.status ?? "failed";
+      const socket = await new Promise((resolve) => {
+        const ws = new WebSocket("ws://localhost:3000/");
+        ws.onopen = () => resolve("open");
+        ws.onerror = () => resolve("failed");
+      });
+      const api = "http://localhost:3000/v1/sessions";
+      return [await status(api), await status(`${api}/${id}/context`), socket];
+    }, first.id);
+    expect(fromPage).toEqual([401, 401, "failed"]);
+    const context = await call("GET", `/v1/sessions/${first.id}/context`);
+    expect(JSON.stringify(context.cookies)).toContain("first");
 
     // Pages run in Chrome's sandbox: other namespaces than Chrome itself, and no way to skip it.
     const inspect = `

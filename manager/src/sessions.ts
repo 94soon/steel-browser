@@ -70,6 +70,10 @@ export type SessionManagerConfig = Pick<
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+function withApiToken(endpoints: BrowserEndpoints, token: string): BrowserEndpoints {
+  return { ...endpoints, api: { ...endpoints.api, headers: { "x-steel-api-token": token } } };
+}
+
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
   private sweepTimer?: NodeJS.Timeout;
@@ -234,21 +238,26 @@ export class SessionManager {
     const domain = `${publicUrl.host}${publicUrl.pathname.replace(/\/$/, "")}/s/${session.id}/${
       session.linkToken
     }`;
-    session.endpoints = await this.runner.start({
+    // Pages in the browser can reach steel-browser on localhost, but can't know this.
+    const apiToken = randomBytes(24).toString("base64url");
+    const endpoints = await this.runner.start({
       sessionId: session.id,
       env: {
         DOMAIN: domain,
         CDP_DOMAIN: `${domain}/cdp`,
         USE_SSL: String(publicUrl.protocol === "https:"),
         ENABLE_COMMANDS_API: "true",
+        API_TOKEN: apiToken,
       },
       metadata: {
         ownerId: session.ownerId,
         linkToken: session.linkToken,
+        apiToken,
         createdAt: String(session.createdAt),
         expiresAt: String(session.expiresAt),
       },
     });
+    session.endpoints = withApiToken(endpoints, apiToken);
     await this.waitUntilReady(session, session.endpoints);
     session.details = await createWorkerSession(session.endpoints, {
       ...options,
@@ -384,13 +393,14 @@ export class SessionManager {
     }
   }
 
-  private async adopt({ sessionId, metadata, endpoints }: BrowserInstance): Promise<boolean> {
-    const { ownerId, linkToken } = metadata;
+  private async adopt(instance: BrowserInstance): Promise<boolean> {
+    const { sessionId, metadata } = instance;
+    const { ownerId, linkToken, apiToken } = metadata;
     const createdAt = Number(metadata.createdAt);
     const expiresAt = Number(metadata.expiresAt);
-    if (!endpoints || !ownerId || !linkToken || !createdAt || !(expiresAt > Date.now())) {
-      return false;
-    }
+    if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
+    if (!(expiresAt > Date.now())) return false;
+    const endpoints = withApiToken(instance.endpoints, apiToken);
     try {
       const details = await currentWorkerSession(endpoints);
       if (details.id !== sessionId || details.status !== "live") return false;

@@ -8,6 +8,7 @@ export type WorkerSession = Record<string, unknown> & { id: string; status: stri
 async function request(endpoint: Endpoint, path: string, timeoutMs: number, init?: RequestInit) {
   return fetch(`http://${endpoint.host}:${endpoint.port}${path}`, {
     ...init,
+    headers: { ...endpoint.headers, ...init?.headers },
     signal: AbortSignal.timeout(timeoutMs),
   });
 }

@@ -3,6 +3,7 @@ import fp from "fastify-plugin";
 import { WebSocketServer } from "ws";
 import { WebSocketRegistryService } from "../../services/websocket-registry.service.js";
 import { WebSocketHandler, WebSocketHandlerContext } from "../../types/websocket.js";
+import { hasApiToken } from "../api-token.js";
 import { defaultHandlers } from "./handlers/index.js";
 
 export interface BrowserSocketOptions {
@@ -69,6 +70,11 @@ const browserWebSocket: FastifyPluginAsync<BrowserSocketOptions> = async (
         } else {
           socket.destroy();
         }
+        return;
+      }
+      if (!hasApiToken(request)) {
+        fastify.log.warn("Rejecting upgrade without the API token");
+        socket.destroy();
         return;
       }
       fastify.log.info("Upgrading browser socket...");
