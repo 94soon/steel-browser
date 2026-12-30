@@ -51,6 +51,7 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 | `MAX_SESSIONS` | 3 | 동시에 띄울 수 있는 세션 수 |
 | `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
 | `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
+| `CHROME_SANDBOX` | true | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔 |
 | `ALLOW_PRIVATE_NETWORKS` | false | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지 |
 | `PUBLIC_URL` | `http://localhost:3000` | 다른 주소로 접속할 때 그 주소 |
 
@@ -83,6 +84,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 ## 보안에서 알아둘 점
 
 - 관리 서버는 컨테이너를 띄우려고 Docker 소켓을 씁니다. 이 권한은 그 컴퓨터의 관리자 권한과 같으므로, 서버를 인터넷에 바로 열지 마세요.
+- 세션 컨테이너는 관리자(root)가 아닌 사용자로, 추가 권한 없이 실행합니다. 그래야 Chrome의 샌드박스가 켜집니다. 샌드박스에 필요한 시스템 호출만 [`seccomp/browser.json`](seccomp/README.md)에서 Docker 기본값에 더해 허용합니다.
 - 사설 네트워크 차단은 세션 컨테이너의 네트워크에 거는 방화벽 규칙입니다. 규칙을 걸지 못하면 세션을 시작하지 않습니다. DNS(53번 포트)는 공유기가 맡는 경우가 많아 열어 둡니다.
 
 ## 개발

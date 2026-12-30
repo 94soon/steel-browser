@@ -65,7 +65,8 @@ const create = async (body: unknown = {}, key = KEY) => {
   return json;
 };
 /** The path of a session link on this test's server. */
-const link = (session: any) => new URL(session.debugUrl).pathname.replace(/v1.*/, "");
+const link = (session: any) =>
+  new URL(session.debugUrl).pathname.replace(/v1\/sessions\/debug$/, "");
 
 describe("access", () => {
   it("refuses every API route without the key", async () => {

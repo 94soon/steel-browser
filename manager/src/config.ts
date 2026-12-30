@@ -22,6 +22,8 @@ const envSchema = z.object({
     .default("default"),
   BROWSER_IMAGE: z.string().default("steel-session-browser:local"),
   BROWSER_MEMORY_MB: positiveInt(2048),
+  // Chrome's own sandbox, which keeps a malicious page away from the rest of the container.
+  CHROME_SANDBOX: z.stringbool().default(true),
   // Lets browsers open addresses on the home or office network.
   ALLOW_PRIVATE_NETWORKS: z.stringbool().default(false),
   FIREWALL_IMAGE: z.string().default("steel-session-manager:local"),

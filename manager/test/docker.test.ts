@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { pino } from "pino";
 import puppeteer from "puppeteer-core";
@@ -47,6 +48,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
       image,
       memoryMb: 1024,
       instanceName,
+      sandboxProfile: readFileSync(new URL("../seccomp/browser.json", import.meta.url), "utf8"),
       firewallImage: config.FIREWALL_IMAGE,
     });
     sessions = new SessionManager(runner, config, pino({ level: "silent" }));
@@ -75,6 +77,18 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     await pages[0]!.evaluate(() => void (document.cookie = "user=first"));
     expect(await pages[0]!.evaluate(() => document.cookie)).toBe("user=first");
     expect(await pages[1]!.evaluate(() => document.cookie)).toBe("");
+
+    // Pages run in Chrome's sandbox: other namespaces than Chrome itself, and no way to skip it.
+    const inspect = `
+      for pid in $(pgrep chromium); do
+        echo "$(readlink /proc/$pid/ns/user) $(tr '\\0' ' ' < /proc/$pid/cmdline)"
+      done`;
+    const processes = docker("exec", container(first), "sh", "-c", inspect).split("\n");
+    expect(processes.join()).not.toContain("--no-sandbox");
+    const namespaceOf = (match: (line: string) => boolean) => processes.find(match)?.split(" ")[0];
+    const renderer = namespaceOf((line) => line.includes("--type=renderer"));
+    expect(renderer).toMatch(/^user:/);
+    expect(renderer).not.toBe(namespaceOf((line) => !line.includes("--type=")));
 
     const address = docker(
       "inspect",
