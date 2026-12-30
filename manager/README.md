@@ -42,6 +42,51 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 | 업데이트 | `git pull && docker compose up -d --build` |
 | 끄기 (모든 세션도 종료) | `docker compose down` |
 
+## Claude에 연결하기
+
+Claude 같은 AI 앱이 MCP로 브라우저를 열고 조작합니다. MCP 서버는 관리 페이지와 다른 포트(3001)를 쓰고, 그 포트로는 관리 페이지, 세션 API, 실시간 화면 링크에 접속할 수 없습니다.
+
+| 앱 | 연결 방법 | 대화 안 실시간 화면 |
+| --- | --- | --- |
+| claude.ai, Claude 데스크톱과 모바일 앱의 대화 | 인터넷에서 닿는 주소와 승인 페이지 | 나옴 |
+| Claude Code | 같은 컴퓨터에서 비밀 키 | 안 나옴. 관리 페이지에서 보기 |
+
+### claude.ai
+
+Claude는 Anthropic 서버에서 접속하므로 인터넷에서 닿는 HTTPS 주소가 필요합니다. 아래 명령이 서버를 켜고 Cloudflare의 임시 주소를 만듭니다. 가입과 비용은 없습니다.
+
+```bash
+./connect-claude.sh
+```
+
+1. claude.ai의 **Customize > Connectors**에서 **Add custom connector**를 누르고, 출력된 주소를 넣습니다. 인증 방식을 묻는다면 **Sign in now**를 고릅니다.
+2. **Connect**를 누르면 승인 페이지가 열립니다. 돌아갈 곳이 `claude.ai`인지 보고 비밀 키를 넣습니다.
+3. 새 대화의 **+ > Connectors**에서 켜고, 브라우저로 할 일을 부탁합니다.
+
+`docker compose stop tunnel`을 실행하거나 컴퓨터를 다시 켜면 임시 주소가 사라집니다. 명령을 다시 실행하면 **새 주소**가 나오므로 커넥터도 지우고 다시 추가해야 합니다. 가끔 시험할 때만 알맞습니다.
+
+계속 쓸 서버에는 주소가 바뀌지 않는 방법이 좋습니다. Tailscale Funnel은 무료 요금제에서도 쓸 수 있지만 가입해야 합니다. 서버에 Tailscale을 설치하고 `tailscale funnel --bg 3001`을 실행한 뒤, 나온 주소를 `.env`의 `MCP_PUBLIC_URL`에 넣습니다.
+
+### Claude Code
+
+서버와 같은 컴퓨터의 `manager` 폴더에서 한 번 실행합니다.
+
+```bash
+claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
+  --header "Authorization: Bearer $(sed -n 's/^API_KEY=//p' .env)"
+```
+
+### AI가 쓰는 도구
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `open_browser`, `show_browser`, `list_browsers`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 목록, 닫기 |
+| `navigate`, `act` | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행 |
+| `read_page`, `screenshot` | 페이지 내용과 탭 목록 읽기, 화면 찍기 |
+| `run_script` | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음 |
+
+조작한 뒤에는 바뀐 부분만 돌려주고, 같은 요청이 두 번 오면 한 번만 실행합니다. 파일 올리기와 내려받기는 아직 없습니다.
+
 ## 설정
 
 `.env`에 적고 `docker compose up -d`를 다시 실행합니다. 전체 목록은 [`.env.example`](.env.example)에 있습니다.
@@ -52,7 +97,9 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 | `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
 | `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
 | `ALLOW_PRIVATE_NETWORKS` | false | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지 |
-| `PUBLIC_URL` | `http://localhost:3000` | 다른 주소로 접속할 때 그 주소 |
+| `PUBLIC_URL` | `http://localhost:3000` | 관리 페이지에 다른 주소로 접속할 때 그 주소 |
+| `MCP_PUBLIC_URL` | 접속한 주소 | MCP 서버의 고정된 인터넷 주소 |
+| `MCP_ALLOW_SCRIPTS` | false | AI가 페이지에서 JavaScript를 실행해도 되는지 |
 
 빈 페이지 하나에 약 450MB를 쓰고, 무거운 사이트에서는 더 씁니다. 기본값은 최대 6GB까지 쓰므로 메모리 8GB 컴퓨터에 맞습니다. 16GB라면 `MAX_SESSIONS=6` 정도까지, 4GB라면 1로 둡니다.
 
@@ -82,7 +129,12 @@ curl -X POST http://localhost:3000/v1/sessions \
 
 ## 보안에서 알아둘 점
 
-- 관리 서버는 컨테이너를 띄우려고 Docker 소켓을 씁니다. 이 권한은 그 컴퓨터의 관리자 권한과 같으므로, 서버를 인터넷에 바로 열지 마세요.
+- 관리 서버는 컨테이너를 띄우려고 Docker 소켓을 씁니다. 이 권한은 그 컴퓨터의 관리자 권한과 같으므로, 관리 페이지의 포트(3000)를 인터넷에 열지 마세요.
+- 인터넷에 여는 것은 MCP 포트(3001)뿐입니다. 비밀 키나 승인으로 받은 토큰이 없으면 도구를 쓸 수 없습니다. 승인은 Claude의 정해진 주소와 사용자 컴퓨터의 프로그램에만 됩니다.
+- 토큰은 1시간마다 새로 받고, 30일 동안 쓰지 않으면 다시 승인해야 합니다. 모든 연결을 바로 끊으려면 `.env`의 `API_KEY`를 바꾸고 `docker compose up -d`를 실행합니다.
+- 임시 주소로 오가는 내용은 Cloudflare를 거칩니다. 비밀 키와 화면도 포함됩니다.
+- 웹페이지에 숨은 지시문이 AI를 속일 수 있습니다. 결제나 전송처럼 되돌릴 수 없는 일은 Claude의 도구 승인을 켜 두고 확인하세요.
+- 세션 브라우저가 연 사이트가 같은 세션의 다른 사이트 쿠키를 읽을 수 있는 문제가 남아 있습니다. 고치기 전에는 중요한 계정에 로그인하지 마세요.
 - 사설 네트워크 차단은 세션 컨테이너의 네트워크에 거는 방화벽 규칙입니다. 규칙을 걸지 못하면 세션을 시작하지 않습니다. DNS(53번 포트)는 공유기가 맡는 경우가 많아 열어 둡니다.
 
 ## 개발
@@ -99,4 +151,8 @@ npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 �
 | `src/runners/runner.ts` | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현 |
 | `src/runners/docker.ts` | Docker로 띄우기 |
 | `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |
+| `src/mcp/app.ts` | 인터넷에 여는 MCP 서버의 주소들 |
+| `src/mcp/oauth.ts` | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
+| `src/mcp/tools.ts`, `src/mcp/commands.ts` | AI가 쓰는 도구, 페이지 조작과 결과 정리 |
+| `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면 |
 | `src/app.ts`, `src/proxy.ts` | API와 세션으로의 전달 |

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live browser view</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --surface: var(--color-background-secondary, light-dark(#f5f4ed, #262624));
+        --line: var(--color-border-tertiary, light-dark(#0002, #fff2));
+        --muted: var(--color-text-secondary, light-dark(#3d3d3a, #c2c0b6));
+      }
+      body {
+        margin: 0;
+        font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
+        color: var(--color-text-primary, light-dark(#141413, #faf9f5));
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 4px 0 12px;
+      }
+      #state {
+        flex: none;
+        font-weight: 600;
+      }
+      #state::before {
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-right: 6px;
+        border-radius: 50%;
+        background: var(--color-text-tertiary, #888);
+      }
+      #state[data-live="true"]::before {
+        background: var(--color-text-danger, #d33);
+      }
+      #page {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--muted);
+      }
+      button {
+        flex: none;
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #screen {
+        display: grid;
+        place-items: center;
+        aspect-ratio: 16 / 10;
+        background: var(--surface);
+        border-top: 1px solid var(--line);
+      }
+      #screen img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+      #screen.ended {
+        aspect-ratio: auto !important;
+        padding: 16px;
+      }
+      .fullscreen {
+        height: 100vh;
+      }
+      .fullscreen #screen {
+        flex: 1;
+        min-height: 0;
+        aspect-ratio: auto !important;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span id="state" role="status"></span>
+        <span id="page"></span>
+        <button id="expand" hidden></button>
+      </header>
+      <div id="screen">
+        <img id="frame" alt="" hidden />
+        <span id="message"></span>
+      </div>
+    </main>
+    <script type="module">
+      /* MCP_APPS_CLIENT */
+    </script>
+    <script type="module">
+      const TEXT = {
+        en: {
+          connecting: "Connecting…",
+          live: "Live",
+          ended: "Ended",
+          paused: "Paused",
+          expand: "Expand",
+          shrink: "Shrink",
+          alt: "What the browser shows now",
+          gone: "This browser has ended.",
+          timeout: "This browser ended because its time ran out.",
+          crashed: "This browser closed unexpectedly.",
+          failed: "The browser did not open.",
+          noFrames: "Can't get the live picture. Trying again…",
+        },
+        ko: {
+          connecting: "연결하는 중…",
+          live: "실시간",
+          ended: "종료됨",
+          paused: "멈춤",
+          expand: "크게 보기",
+          shrink: "작게 보기",
+          alt: "지금 브라우저 화면",
+          gone: "종료된 브라우저예요.",
+          timeout: "시간이 다 되어 종료된 브라우저예요.",
+          crashed: "브라우저가 예기치 않게 닫혔어요.",
+          failed: "브라우저를 열지 못했어요.",
+          noFrames: "실시간 화면을 가져올 수 없어요. 다시 시도하고 있어요…",
+        },
+      };
+      const REASONS = {
+        timeout: "timeout",
+        browser_exited: "crashed",
+        unresponsive: "crashed",
+        start_failed: "failed",
+      };
+      /** The shortest time between two requests for a picture. */
+      const MIN_INTERVAL_MS = 500;
+      const MAX_BACKOFF_MS = 15_000;
+
+      const $ = (id) => document.getElementById(id);
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const app = new McpApp(
+        { name: "Live browser view", version: "0.1.0" },
+        { availableDisplayModes: ["inline", "fullscreen"] },
+      );
+      let text = TEXT.en;
+      let browserId;
+      let state = "connecting";
+      let message = "connecting";
+      let inView = true;
+      let wake = () => {};
+
+      const setText = (element, value) => {
+        if (element.textContent !== value) element.textContent = value;
+      };
+
+      function render() {
+        const context = app.getHostContext() ?? {};
+        const fullscreen = context.displayMode === "fullscreen";
+        setText($("state"), text[state]);
+        $("state").dataset.live = state === "live";
+        setText($("message"), message ? text[message] : "");
+        $("message").hidden = !message;
+        $("frame").hidden = Boolean(message);
+        $("frame").alt = text.alt;
+        $("screen").classList.toggle("ended", state === "ended" && !fullscreen);
+        document.querySelector("main").classList.toggle("fullscreen", fullscreen);
+        $("expand").hidden =
+          (state === "ended" && !fullscreen) ||
+          !context.availableDisplayModes?.includes("fullscreen");
+        setText($("expand"), fullscreen ? text.shrink : text.expand);
+      }
+
+      function applyContext() {
+        const context = app.getHostContext() ?? {};
+        const language = (context.locale ?? navigator.language).startsWith("ko") ? "ko" : "en";
+        text = TEXT[language];
+        document.documentElement.lang = language;
+        if (context.theme) document.documentElement.style.colorScheme = context.theme;
+        for (const [name, value] of Object.entries(context.styles?.variables ?? {})) {
+          if (value) document.documentElement.style.setProperty(name, value);
+        }
+        const { top = 0, right = 0, bottom = 0, left = 0 } = context.safeAreaInsets ?? {};
+        document.querySelector("main").style.padding = `${top}px ${right}px ${bottom}px ${left}px`;
+        render();
+      }
+
+      const watching = () => inView && document.visibilityState === "visible";
+
+      function end(reason) {
+        state = "ended";
+        message = REASONS[reason] ?? "gone";
+        setText($("page"), "");
+        render();
+      }
+
+      async function follow() {
+        let version;
+        let backoff = 0;
+        while (state !== "ended") {
+          if (!watching()) {
+            // Pictures that nobody sees would only cost traffic.
+            if (state === "live") state = "paused";
+            render();
+            await new Promise((resolve) => (wake = resolve));
+            continue;
+          }
+          const startedAt = Date.now();
+          try {
+            const result = await app.callServerTool({
+              name: "live_frame",
+              arguments: { browser_id: browserId, version },
+            });
+            const next = result.structuredContent;
+            if (result.isError || !next) throw new Error("No picture");
+            if (next.status === "ended") return end(next.reason);
+            if (next.status === "retry") throw new Error("Not ready");
+            backoff = 0;
+            state = "live";
+            if (next.image) {
+              version = next.version;
+              $("frame").src = `data:image/jpeg;base64,${next.image}`;
+              // Page titles and addresses come from websites, so they are set as plain text.
+              setText($("page"), next.title || next.url);
+              $("page").title = next.url;
+            }
+            message = version ? undefined : "connecting";
+          } catch (error) {
+            console.debug("live_frame", error);
+            backoff = Math.min(MAX_BACKOFF_MS, backoff * 2 || 1000);
+            if (backoff > 4000) {
+              state = "connecting";
+              message = "noFrames";
+            }
+          }
+          render();
+          await sleep(Math.max(backoff, MIN_INTERVAL_MS - (Date.now() - startedAt)));
+        }
+      }
+
+      app.ontoolresult = ({ content, isError }) => {
+        const first = content?.find(({ type }) => type === "text")?.text ?? "";
+        const id = /^browser_id: ([0-9a-f-]{36})$/m.exec(first)?.[1];
+        if (isError || !id) return end("start_failed");
+        if (browserId) return;
+        browserId = id;
+        follow();
+      };
+      app.ontoolcancelled = () => {
+        if (!browserId) end("start_failed");
+      };
+      app.onhostcontextchanged = applyContext;
+      app.onteardown = async () => {
+        end();
+        return {};
+      };
+      $("expand").addEventListener("click", async () => {
+        const fullscreen = app.getHostContext()?.displayMode === "fullscreen";
+        await app
+          .requestDisplayMode({ mode: fullscreen ? "inline" : "fullscreen" })
+          .catch((error) => console.debug("display mode", error));
+      });
+      $("frame").addEventListener("load", ({ target }) => {
+        $("screen").style.aspectRatio = `${target.naturalWidth} / ${target.naturalHeight}`;
+      });
+      document.addEventListener("visibilitychange", () => wake());
+      new IntersectionObserver((entries) => {
+        inView = entries.at(-1).isIntersecting;
+        wake();
+      }).observe($("screen"));
+
+      render();
+      await app.connect();
+      applyContext();
+    </script>
+  </body>
+</html>

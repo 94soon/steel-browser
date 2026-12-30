@@ -8,6 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { apiKeyAuthenticator } from "../src/auth.js";
 import { loadConfig } from "../src/config.js";
+import { buildMcpApp } from "../src/mcp/app.js";
+import { OAuthServer } from "../src/mcp/oauth.js";
+import { BrowserTools } from "../src/mcp/tools.js";
 import { DockerRunner } from "../src/runners/docker.js";
 import { SessionManager } from "../src/sessions.js";
 
@@ -122,5 +125,55 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     await call("POST", `/v1/sessions/${second.id}/release`);
     await expect.poll(leftovers, { timeout: 15_000 }).toBe("");
     for (const browser of browsers) await browser.disconnect();
+  });
+
+  it("gives an AI a browser and a live picture of it", { timeout: 60_000 }, async () => {
+    const log = pino({ level: "silent" });
+    const tools = await BrowserTools.create({
+      sessions,
+      log,
+      dashboardUrl: base,
+      allowScripts: false,
+    });
+    const server = await buildMcpApp({
+      tools,
+      oauth: new OAuthServer(KEY),
+      authenticate: apiKeyAuthenticator(KEY),
+    });
+    const address = await server.listen({ host: "127.0.0.1", port: 0 });
+    const tool = async (name: string, args: object) => {
+      const response = await fetch(`${address}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${KEY}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return ((await response.json()) as any).result;
+    };
+
+    const opened = (await tool("open_browser", { url: "about:blank" })).content[0].text;
+    const id = /browser_id: (\S+)/.exec(opened)![1];
+    const frame = async () => (await tool("live_frame", { browser_id: id })).structuredContent;
+    expect(await frame()).toMatchObject({ status: "live", url: "about:blank" });
+    expect((await frame()).image).toMatch(/^\/9j\//);
+
+    // The live view follows the AI to another tab.
+    const url = "http://localhost:3000/v1/health";
+    const acted = await tool("act", { browser_id: id, steps: [{ do: "new_tab", url }] });
+    expect(acted.isError, acted.content[0].text).toBeFalsy();
+    await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBe(url);
+
+    await tool("close_browser", { browser_id: id });
+    expect(await frame()).toEqual({ status: "ended", reason: "released" });
+    tools.close();
+    await server.close();
   });
 });

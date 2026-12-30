@@ -15,6 +15,8 @@ export interface FakeBrowser {
   createBody?: any;
   chrome: number;
   exit?: string;
+  /** What it answers to anything else, given the URL or not. */
+  answer?: unknown;
   close(): void;
 }
 
@@ -89,6 +91,8 @@ async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
       return reply(request.method === "POST" ? session : { sessions: [session] });
     }
     browser.requests.push({ method: request.method!, url, headers: request.headers, body });
+    const { answer } = browser;
+    if (answer) return reply(typeof answer === "function" ? answer(url) : answer);
     reply({ from: spec.sessionId, url });
   });
   server.on("upgrade", (request, socket, head) => {
