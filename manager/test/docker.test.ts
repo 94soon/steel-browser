@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import { execFile, execFileSync } from "node:child_process";
+import type { AddressInfo } from "node:net";
+import { pino } from "pino";
+import puppeteer from "puppeteer-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+import { apiKeyAuthenticator } from "../src/auth.js";
+import { loadConfig } from "../src/config.js";
+import { DockerRunner } from "../src/runners/docker.js";
+import { SessionManager } from "../src/sessions.js";
+
+const KEY = "docker-test-key-0123";
+const instanceName = `test-${randomUUID().slice(0, 8)}`;
+const image = process.env.BROWSER_IMAGE ?? "steel-session-browser:local";
+const docker = (...args: string[]) =>
+  execFileSync("docker", args, { encoding: "utf8", stdio: "pipe" }).trim();
+const leftovers = () =>
+  docker("ps", "-aq", "--filter", `label=dev.steel-browser.manager=${instanceName}`) +
+  docker("network", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`);
+
+/** Needs Docker and the browser image. Run it with: npm run test:docker */
+describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
+  let sessions: SessionManager;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let base: string;
+
+  const call = async (method: string, path: string, body: unknown = {}) => {
+    const response = await fetch(base + path, {
+      method,
+      headers: { "steel-api-key": KEY, "content-type": "application/json" },
+      body: method === "GET" ? undefined : JSON.stringify(body),
+    });
+    return (await response.json()) as any;
+  };
+  const connect = (session: any) =>
+    puppeteer.connect({
+      browserWSEndpoint: base.replace("http", "ws") + new URL(session.websocketUrl).pathname,
+    });
+  const container = (session: any) => `steel-session-${instanceName}-${session.id}`;
+
+  beforeAll(async () => {
+    const config = loadConfig({ API_KEY: KEY });
+    const runner = new DockerRunner({
+      socketPath: config.DOCKER_SOCKET,
+      image,
+      memoryMb: 1024,
+      instanceName,
+      firewallImage: config.FIREWALL_IMAGE,
+    });
+    sessions = new SessionManager(runner, config, pino({ level: "silent" }));
+    app = await buildApp({ sessions, authenticate: apiKeyAuthenticator(KEY) });
+    await app.listen({ host: "0.0.0.0", port: 0 });
+    base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    await sessions.start();
+  });
+  afterAll(async () => {
+    await sessions.close();
+    await app.close();
+    expect(leftovers()).toBe("");
+  });
+
+  it("keeps two browsers apart and cleans up after both", { timeout: 90_000 }, async () => {
+    const [first, second] = await Promise.all([
+      call("POST", "/v1/sessions"),
+      call("POST", "/v1/sessions"),
+    ]);
+    expect([first.status, second.status]).toEqual(["live", "live"]);
+
+    const browsers = await Promise.all([connect(first), connect(second)]);
+    const pages = await Promise.all(browsers.map(async (browser) => (await browser.pages())[0]!));
+    // Each container's own nginx page serves as a site to set a cookie on.
+    await Promise.all(pages.map((page) => page.goto("http://localhost:3000/v1/health")));
+    await pages[0]!.evaluate(() => void (document.cookie = "user=first"));
+    expect(await pages[0]!.evaluate(() => document.cookie)).toBe("user=first");
+    expect(await pages[1]!.evaluate(() => document.cookie)).toBe("");
+
+    const address = docker(
+      "inspect",
+      "-f",
+      "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+      container(first),
+    );
+    const reach = (from: any, host: string) => {
+      try {
+        const url = `http://${host}:3000/v1/health`;
+        return docker("exec", container(from), "curl", "-s", "-m", "3", url);
+      } catch {
+        return "unreachable";
+      }
+    };
+    expect(reach(first, "localhost")).toContain("ok");
+    expect(reach(second, address)).toBe("unreachable");
+    // The gateway stands for the host and, behind it, the local network.
+    const gateway = docker(
+      "inspect",
+      "-f",
+      "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}",
+      container(first),
+    );
+    const port = new URL(base).port;
+    const curl = ["-s", "-m", "3", `http://${gateway}:${port}/health`];
+    // Not blocking, because the answer comes from the server in this process.
+    const run = (...args: string[]) => promisify(execFile)("docker", args);
+    await expect(run("exec", container(first), "curl", ...curl)).rejects.toThrow();
+    // It works from a container without the firewall, so the port is really open.
+    const open = await run(
+      ...["run", "--rm", "--network", container(first), "--entrypoint", "curl", image, ...curl],
+    );
+    expect(open.stdout).toContain("ok");
+
+    docker("exec", container(first), "pkill", "-9", "-f", "chromium");
+    await expect
+      .poll(async () => (await call("GET", `/v1/sessions/${first.id}`)).endReason, {
+        timeout: 15_000,
+        interval: 500,
+      })
+      .toBe("browser_exited");
+    expect(await pages[1]!.title()).toBeDefined();
+
+    await call("POST", `/v1/sessions/${second.id}/release`);
+    await expect.poll(leftovers, { timeout: 15_000 }).toBe("");
+    for (const browser of browsers) await browser.disconnect();
+  });
+});

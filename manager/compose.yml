@@ -1,0 +1,44 @@
+name: steel-manager
+
+services:
+  # Only builds the image that every session runs from. It exits at once.
+  browser-image:
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
+    image: steel-session-browser:local
+    entrypoint: ["true"]
+    network_mode: none
+
+  manager:
+    build: .
+    image: steel-session-manager:local
+    init: true
+    # Also starts it again when the computer or Docker restarts.
+    restart: unless-stopped
+    # Time to close the browsers that are still open.
+    stop_grace_period: 40s
+    depends_on:
+      browser-image:
+        condition: service_completed_successfully
+    ports:
+      # This computer only. Use a private network such as Tailscale to reach it from elsewhere.
+      - "127.0.0.1:${PORT:-3000}:3000"
+    volumes:
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    environment:
+      API_KEY: ${API_KEY:?Create .env first. See README.md}
+      HOST: 0.0.0.0
+      PORT: "3000"
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}
+      MANAGER_IN_DOCKER: "true"
+      MAX_SESSIONS: ${MAX_SESSIONS:-}
+      SESSION_TIMEOUT_MS: ${SESSION_TIMEOUT_MS:-}
+      MAX_SESSION_TIMEOUT_MS: ${MAX_SESSION_TIMEOUT_MS:-}
+      BROWSER_MEMORY_MB: ${BROWSER_MEMORY_MB:-}
+      ALLOW_PRIVATE_NETWORKS: ${ALLOW_PRIVATE_NETWORKS:-}
+
+networks:
+  default:
+    # Must sort before the "steel-session-" networks. See DockerRunner.start.
+    name: steel-manager

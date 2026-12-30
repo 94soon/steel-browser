@@ -1,0 +1,72 @@
+import http from "node:http";
+import type { BrowserEndpoints, Endpoint } from "./runners/runner.js";
+import { ApiError } from "./errors.js";
+
+/** The session as steel-browser describes it. */
+export type WorkerSession = Record<string, unknown> & { id: string; status: string };
+
+async function request(endpoint: Endpoint, path: string, timeoutMs: number, init?: RequestInit) {
+  return fetch(`http://${endpoint.host}:${endpoint.port}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+export async function isReady({ api }: BrowserEndpoints): Promise<boolean> {
+  try {
+    return (await request(api, "/v1/health", 3000)).ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function createWorkerSession(
+  { api }: BrowserEndpoints,
+  body: Record<string, unknown>,
+): Promise<WorkerSession> {
+  const response = await request(api, "/v1/sessions", 60_000, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = (await response.json()) as WorkerSession & { message?: unknown };
+  if (response.ok) return result;
+  const message = typeof result.message === "string" ? result.message : "Unknown error";
+  throw response.status < 500
+    ? new ApiError(response.status, "invalid_request", message)
+    : new Error(message);
+}
+
+export async function currentWorkerSession({ api }: BrowserEndpoints): Promise<WorkerSession> {
+  const response = await request(api, "/v1/sessions", 5000);
+  const { sessions } = (await response.json()) as { sessions: WorkerSession[] };
+  return sessions[0]!;
+}
+
+/**
+ * Identifies the running Chrome process. steel-browser starts a blank Chrome when the old one
+ * exits and still reports the session as live, so this ID is the only sign that it happened.
+ */
+export async function chromeId({ cdp }: BrowserEndpoints): Promise<string> {
+  // DevTools refuses host names other than localhost, and fetch can't set the Host header.
+  return new Promise((resolve, reject) => {
+    const request = http.get(
+      { ...cdp, path: "/json/version", headers: { host: "localhost" }, timeout: 5000 },
+      (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => (text += chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          try {
+            resolve(new URL(JSON.parse(text).webSocketDebuggerUrl).pathname);
+          } catch {
+            reject(new Error(`Chrome DevTools answered with status ${response.statusCode}`));
+          }
+        });
+      },
+    );
+    request.on("timeout", () => request.destroy(new Error("Chrome DevTools did not answer")));
+    request.on("error", reject);
+  });
+}
