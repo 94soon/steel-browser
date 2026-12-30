@@ -1,0 +1,33 @@
+# Runs this repository's combined API + UI image on any machine with Docker.
+# The API has no authentication, so its ports are published on 127.0.0.1 only.
+# Put Tailscale (setup.sh) or an SSH tunnel in front. See README.md.
+name: steel-private
+
+services:
+  steel:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: steel-browser:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:9223:9223"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost:3000}
+      CDP_DOMAIN: ${CDP_DOMAIN:-localhost:9223}
+      USE_SSL: ${USE_SSL:-false}
+    # Leave room for the host: Chrome is killed in here before the server runs out.
+    mem_limit: ${STEEL_MEM_LIMIT:-3g}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Every page request is written to stdout, so cap what stays on disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
