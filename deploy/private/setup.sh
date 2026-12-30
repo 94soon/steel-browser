@@ -20,6 +20,7 @@ command -v jq >/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive
 systemctl enable --now docker
 
 step "Blocking the cloud metadata address from containers"
+# Only HTTP: Oracle Cloud serves DNS on the same address.
 cat >/etc/systemd/system/steel-block-metadata.service <<'UNIT'
 [Unit]
 Description=Block the cloud metadata endpoint from Docker containers
@@ -30,7 +31,7 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -j DROP 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -j DROP'
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j DROP 2>/dev/null || iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j DROP'
 
 [Install]
 WantedBy=multi-user.target docker.service
