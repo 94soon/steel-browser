@@ -3,6 +3,7 @@ import { FastifyPluginAsync } from "fastify";
 import fp from "fastify-plugin";
 import path, { dirname } from "node:path";
 import { env } from "./env.js";
+import apiTokenPlugin from "./plugins/api-token.js";
 import browserInstancePlugin from "./plugins/browser.js";
 import browserSessionPlugin from "./plugins/browser-session.js";
 import browserWebSocket from "./plugins/browser-socket/browser-socket.js";
@@ -85,6 +86,7 @@ const steelBrowserPlugin: FastifyPluginAsync<SteelBrowserConfig> = async (fastif
     root: path.join(dirname(fileURLToPath(import.meta.url)), "templates"),
   });
   await fastify.register(requestLogger);
+  await fastify.register(apiTokenPlugin, { token: env.API_TOKEN });
   await fastify.register(openAPIPlugin);
   await fastify.register(fileStoragePlugin);
   await fastify.register(browserInstancePlugin, { defaultProxyUrl: opts.defaultProxyUrl });

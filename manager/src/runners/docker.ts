@@ -29,6 +29,8 @@ export interface DockerRunnerOptions {
   image: string;
   memoryMb: number;
   instanceName: string;
+  /** Seccomp rules that let Chrome build its sandbox. Leave out to run Chrome without one. */
+  sandboxProfile?: string;
   /** An image with iptables, used to block private networks. Leave out to allow them. */
   firewallImage?: string;
   /** The manager's own container, when it runs in one. */
@@ -76,16 +78,23 @@ export class DockerRunner implements BrowserRunner {
     const loopback = [{ HostIp: "127.0.0.1", HostPort: "" }];
     await this.request("POST", `/containers/create?name=${name}`, {
       Image: this.options.image,
-      Env: Object.entries(spec.env).map(([key, value]) => `${key}=${value}`),
+      // Chrome turns its sandbox off when it runs as root.
+      User: "node",
+      Env: Object.entries({
+        ...spec.env,
+        DISABLE_CHROME_SANDBOX: String(!this.options.sandboxProfile),
+      }).map(([key, value]) => `${key}=${value}`),
       Labels: { ...labels, [METADATA_LABEL]: JSON.stringify(spec.metadata) },
       ExposedPorts: { [`${API_PORT}/tcp`]: {}, [`${CDP_PORT}/tcp`]: {} },
       HostConfig: {
         NetworkMode: name,
         Memory: this.options.memoryMb * 1024 * 1024,
         PidsLimit: 2048,
-        SecurityOpt: ["no-new-privileges"],
-        // Raw sockets could send packets past the firewall.
-        CapDrop: ["NET_RAW"],
+        SecurityOpt: [
+          "no-new-privileges",
+          ...(this.options.sandboxProfile ? [`seccomp=${this.options.sandboxProfile}`] : []),
+        ],
+        CapDrop: ["ALL"],
         LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "2" } },
         PortBindings: selfContainer
           ? {}

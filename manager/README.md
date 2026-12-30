@@ -96,6 +96,7 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 | `MAX_SESSIONS` | 3 | 동시에 띄울 수 있는 세션 수 |
 | `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
 | `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
+| `CHROME_SANDBOX` | true | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔 |
 | `ALLOW_PRIVATE_NETWORKS` | false | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지 |
 | `PUBLIC_URL` | `http://localhost:3000` | 관리 페이지에 다른 주소로 접속할 때 그 주소 |
 | `MCP_PUBLIC_URL` | 접속한 주소 | MCP 서버의 고정된 인터넷 주소 |
@@ -134,7 +135,8 @@ curl -X POST http://localhost:3000/v1/sessions \
 - 토큰은 1시간마다 새로 받고, 30일 동안 쓰지 않으면 다시 승인해야 합니다. 모든 연결을 바로 끊으려면 `.env`의 `API_KEY`를 바꾸고 `docker compose up -d`를 실행합니다.
 - 임시 주소로 오가는 내용은 Cloudflare를 거칩니다. 비밀 키와 화면도 포함됩니다.
 - 웹페이지에 숨은 지시문이 AI를 속일 수 있습니다. 결제나 전송처럼 되돌릴 수 없는 일은 Claude의 도구 승인을 켜 두고 확인하세요.
-- 세션 브라우저가 연 사이트가 같은 세션의 다른 사이트 쿠키를 읽을 수 있는 문제가 남아 있습니다. 고치기 전에는 중요한 계정에 로그인하지 마세요.
+- 세션 컨테이너는 관리자(root)가 아닌 사용자로, 추가 권한 없이 실행합니다. 그래야 Chrome의 샌드박스가 켜집니다. 샌드박스에 필요한 시스템 호출만 [`seccomp/browser.json`](seccomp/README.md)에서 Docker 기본값에 더해 허용합니다.
+- 브라우저가 연 웹페이지도 같은 컨테이너 안의 steel-browser에 접속할 수는 있습니다. 그래서 세션마다 임의의 토큰(`API_TOKEN`)을 만들고, 토큰이 없는 요청은 steel-browser가 거절합니다. 페이지가 다른 사이트의 쿠키를 읽지 못하게 막는 장치입니다.
 - 사설 네트워크 차단은 세션 컨테이너의 네트워크에 거는 방화벽 규칙입니다. 규칙을 걸지 못하면 세션을 시작하지 않습니다. DNS(53번 포트)는 공유기가 맡는 경우가 많아 열어 둡니다.
 
 ## 개발

@@ -14,6 +14,7 @@ import {
   PageInfo,
 } from "../../types/casting.js";
 import { getPageFavicon, getPageTitle, navigatePage } from "../../utils/casting.js";
+import { API_TOKEN_HEADER } from "../api-token.js";
 import { CastFormat, subscribeToScreencast } from "./page-screencast.js";
 
 export async function handleCastSession(
@@ -176,6 +177,7 @@ export async function handleCastSession(
     try {
       browser = await puppeteer.connect({
         browserWSEndpoint: `ws://${env.HOST}:${env.PORT}`,
+        headers: env.API_TOKEN ? { [API_TOKEN_HEADER]: env.API_TOKEN } : undefined,
       });
 
       if (!browser) {

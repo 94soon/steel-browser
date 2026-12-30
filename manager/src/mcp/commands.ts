@@ -58,6 +58,7 @@ async function call(api: Endpoint, path: string, init?: RequestInit): Promise<Ex
   try {
     response = await fetch(`http://${api.host}:${api.port}${path}`, {
       ...init,
+      headers: { ...api.headers, ...init?.headers },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     body = await response.json();

@@ -23,11 +23,12 @@ function without(headers: IncomingHttpHeaders, names: string[]): IncomingHttpHea
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !names.includes(name)));
 }
 
-function requestHeaders(request: IncomingMessage): IncomingHttpHeaders {
+function requestHeaders(request: IncomingMessage, target: Endpoint): IncomingHttpHeaders {
   return {
     ...without(request.headers, [...HOP_BY_HOP, ...PRIVATE_REQUEST_HEADERS]),
     // Chrome's DevTools refuses any host name except localhost.
     host: "localhost",
+    ...target.headers,
   };
 }
 
@@ -40,7 +41,7 @@ export function proxyRequest(
   { sandbox = true } = {},
 ): void {
   const upstream = http.request(
-    { ...target, method: request.method, path, headers: requestHeaders(request) },
+    { ...target, method: request.method, path, headers: requestHeaders(request, target) },
     (answer) => {
       const headers = Object.fromEntries(
         Object.entries(without(answer.headers, [...HOP_BY_HOP, "set-cookie"])).filter(
@@ -103,7 +104,7 @@ export function proxyUpgrade(
   const upstream = http.request({
     ...target,
     path,
-    headers: { ...requestHeaders(request), connection: "Upgrade", upgrade: "websocket" },
+    headers: { ...requestHeaders(request, target), connection: "Upgrade", upgrade: "websocket" },
   });
   socket.on("close", () => upstream.destroy());
   upstream.on("error", () => refuseUpgrade(socket, 502));

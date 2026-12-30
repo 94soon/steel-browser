@@ -72,6 +72,10 @@ async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
     if (url === "/json/version") {
       return reply({ webSocketDebuggerUrl: `ws://localhost/devtools/browser/${browser.chrome}` });
     }
+    if (request.headers["x-steel-api-token"] !== spec.env.API_TOKEN) {
+      response.statusCode = 401;
+      return reply({ message: "no token" });
+    }
     if (url === "/v1/health") return reply({ status: "ok" });
     if (url === "/v1/sessions" && request.method === "POST") {
       browser.createBody = JSON.parse(body);

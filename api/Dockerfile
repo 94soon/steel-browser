@@ -101,6 +101,10 @@ RUN mkdir -p /etc/chromium/policies/managed /etc/opt/chrome/policies/managed \
 
 RUN mkdir -p /files
 
+# Lets the container run as the unprivileged "node" user, which Chrome's sandbox needs.
+RUN touch /run/nginx.pid && \
+    chown -R node:node /files /run/nginx.pid /var/lib/nginx /var/log/nginx
+
 COPY --chmod=755 api/entrypoint.sh /app/api/entrypoint.sh
 
 EXPOSE 3000 9223

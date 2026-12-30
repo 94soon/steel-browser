@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { apiKeyAuthenticator } from "./auth.js";
 import { loadConfig, type Config } from "./config.js";
@@ -17,11 +18,13 @@ try {
 }
 
 const log = pino();
+const sandboxProfile = new URL("../seccomp/browser.json", import.meta.url);
 const runner = new DockerRunner({
   socketPath: config.DOCKER_SOCKET,
   image: config.BROWSER_IMAGE,
   memoryMb: config.BROWSER_MEMORY_MB,
   instanceName: config.INSTANCE_NAME,
+  sandboxProfile: config.CHROME_SANDBOX ? await readFile(sandboxProfile, "utf8") : undefined,
   firewallImage: config.ALLOW_PRIVATE_NETWORKS ? undefined : config.FIREWALL_IMAGE,
   selfContainer: config.MANAGER_IN_DOCKER ? config.MANAGER_CONTAINER : undefined,
 });
