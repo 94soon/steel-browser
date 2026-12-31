@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiKeyAuthenticator } from "../src/auth.js";
 import { loadConfig } from "../src/config.js";
 import { buildMcpApp } from "../src/mcp/app.js";
-import { MAX_TEXT, describeExecution, type Execution } from "../src/mcp/commands.js";
+import { MAX_PAGE, MAX_TEXT, describeExecution, type Execution } from "../src/mcp/commands.js";
 import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
 import { SessionManager } from "../src/sessions.js";
@@ -386,6 +386,45 @@ describe("tools", () => {
     });
   });
 
+  it("presses Enter where the focus is when typing replaced the field", async () => {
+    const { id, browser } = await openBrowser();
+    const typed = { command: "fill", ok: true, effect: "applied" };
+    const stale = { code: "stale_ref", reason: "detached", message: "Ref e1 is gone." };
+    const page = { tab: "t2", url: "https://example.com/", title: "" };
+    let calls = 0;
+    browser.answer = () =>
+      ++calls === 1
+        ? execution({
+            state: "failed",
+            page,
+            next: "op_2",
+            results: [typed, { command: "press", ok: false, effect: "none", error: stale }],
+          })
+        : execution({ page, next: "op_3", observe: { snapshot: '- heading "Results"' } });
+    const steps = (pressed: string) => [
+      { do: "fill", target: "e1", value: "x" },
+      { do: "press", key: "Enter", target: pressed },
+      { do: "wait", ms: 1 },
+    ];
+    const result = await tool("act", { browser_id: id, steps: steps("e1") });
+    expect(result.isError).toBeFalsy();
+    expect(result.text).toContain("Results");
+    expect(JSON.parse(browser.requests[1]!.body)).toEqual({
+      after: "op_2",
+      commands: [
+        { command: "press", key: "Enter", tab: "t2" },
+        { command: "wait", ms: 1 },
+      ],
+      observe: { mode: "snapshot" },
+    });
+
+    // A key meant for another element that is gone must not go anywhere else.
+    calls = 0;
+    browser.requests.length = 0;
+    expect((await tool("act", { browser_id: id, steps: steps("e2") })).isError).toBe(true);
+    expect(browser.requests).toHaveLength(1);
+  });
+
   it("waits for steps that take long", async () => {
     const { id, browser } = await openBrowser();
     browser.answer = (url: string) =>
@@ -478,5 +517,13 @@ describe("describing a page", () => {
     expect(describeExecution(page)).toContain(`offset ${MAX_TEXT}`);
     expect(describeExecution(page)).not.toContain("THE END");
     expect(describeExecution(page, MAX_TEXT)).toContain("THE END");
+  });
+  it("keeps a new page short, and says where to read on", () => {
+    const line = `- link "${"a".repeat(80)}" [ref=e1]\n`;
+    const snapshot = line.repeat(500);
+    const text = describeExecution(execution({ observe: { snapshot } }));
+    expect(text.length).toBeLessThan(MAX_PAGE + 500);
+    // Cut between two lines, so no ref is lost.
+    expect(Number(/offset (\d+)/.exec(text)![1]) % line.length).toBe(0);
   });
 });

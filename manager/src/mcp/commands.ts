@@ -7,6 +7,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const EXECUTION_TIMEOUT_MS = 120_000;
 /** Claude Code refuses results of more than 25,000 tokens, and Korean needs about one a letter. */
 export const MAX_TEXT = 20_000;
+/** What comes back without being asked for, after a step or on a new page, is kept shorter. */
+export const MAX_PAGE = 8_000;
 
 interface ErrorInfo {
   code: string;
@@ -98,12 +100,14 @@ export async function runCommands(
   return execution;
 }
 
-export function clip(text: string, offset = 0): string {
-  const end = offset + MAX_TEXT;
-  const part = text.slice(offset, end);
-  return end < text.length
-    ? `${part}\n[${text.length - end} more characters. Read on with read_page and offset ${end}.]`
-    : part;
+/** Cuts a text to `max` characters, at the end of a line if there is one. */
+export function clip(text: string, offset = 0, max = MAX_TEXT): string {
+  if (offset + max >= text.length) return text.slice(offset);
+  const lineEnd = text.lastIndexOf("\n", offset + max) + 1;
+  const end = lineEnd > offset ? lineEnd : offset + max;
+  const left = `${text.length - end} more characters. Read on with read_page and offset ${end}`;
+  const tip = max < MAX_TEXT ? ', or read an article with read_page as "text"' : "";
+  return `${text.slice(offset, end).trimEnd()}\n[${left}${tip}.]`;
 }
 
 const reason = (error: ErrorInfo) =>
@@ -163,12 +167,12 @@ export function describeExecution(execution: Execution, offset = 0): string {
     for (const tab of result.tabs ?? []) content.push(`${tab.tab}: ${tab.title} | ${tab.url}`);
   });
 
-  if (observe?.snapshot !== undefined) content.push(clip(tidy(observe.snapshot)));
+  if (observe?.snapshot !== undefined) content.push(clip(tidy(observe.snapshot), 0, MAX_PAGE));
   if (observe?.diff !== undefined) {
     if (observe.diff) {
       const diff = tidy(observe.diff);
-      const cut = diff.length > MAX_TEXT ? "\n[Cut off. Call read_page for the rest.]" : "";
-      content.push(`Changes on the page:\n${diff.slice(0, MAX_TEXT)}${cut}`);
+      const cut = diff.length > MAX_PAGE ? "\n[Cut off. Call read_page for the rest.]" : "";
+      content.push(`Changes on the page:\n${diff.slice(0, MAX_PAGE)}${cut}`);
     } else facts.push("The page's text and controls did not change.");
   }
   if (observe?.error) content.push(`Could not read the page. ${reason(observe.error)}`);

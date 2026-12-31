@@ -105,7 +105,23 @@ const STEPS = z.discriminatedUnion("do", [
   }),
 ]);
 
-function toCommand({ do: name, ...fields }: z.infer<typeof STEPS>): Record<string, unknown> {
+type Step = z.infer<typeof STEPS>;
+
+/**
+ * Some search boxes, such as Wikipedia's, replace the field as soon as someone types in it, so
+ * pressing Enter there fails. The key can then go to whatever has the focus, as it does for a
+ * person. Returns the steps that are left, or undefined when something else went wrong.
+ */
+function stepsAfterReplacedField(steps: Step[], { results, page }: Execution) {
+  const failed = results.length - 1;
+  const [typed, step] = [steps[failed - 1], steps[failed]];
+  if (results[failed]?.error?.reason !== "detached" || !page) return undefined;
+  if (step?.do !== "press" || (typed?.do !== "fill" && typed?.do !== "type")) return undefined;
+  if (step.target !== typed.target) return undefined;
+  return [{ ...step, target: undefined, tab: page.tab }, ...steps.slice(failed + 1)];
+}
+
+function toCommand({ do: name, ...fields }: Step): Record<string, unknown> {
   if (name === "click_at") return { command: "mouse", action: "click", ...fields };
   if (name === "new_tab") return { command: "tab", action: "new", ...fields };
   if (name === "close_tab") return { command: "tab", action: "close", ...fields };
@@ -300,17 +316,21 @@ export class BrowserTools {
         }),
         annotations: { destructiveHint: true, openWorldHint: true },
       },
-      guard(
-        "act",
-        async (args: { browser_id: string; steps: z.infer<typeof STEPS>[]; after?: string }) =>
-          report(
-            await run(args.browser_id, {
-              commands: args.steps.map(toCommand),
-              after: args.after,
-              observe: { mode: "diff" },
-            }),
-          ),
-      ),
+      guard("act", async (args: { browser_id: string; steps: Step[]; after?: string }) => {
+        const execution = await run(args.browser_id, {
+          commands: args.steps.map(toCommand),
+          after: args.after,
+          observe: { mode: "diff" },
+        });
+        const left = stepsAfterReplacedField(args.steps, execution);
+        if (!left) return report(execution);
+        const rest = await run(args.browser_id, {
+          commands: left.map(toCommand),
+          after: execution.next,
+          observe: snapshot,
+        });
+        return report({ ...rest, results: [...execution.results.slice(0, -1), ...rest.results] });
+      }),
     );
 
     server.registerTool(
