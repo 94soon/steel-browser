@@ -1,0 +1,42 @@
+export interface Endpoint {
+  host: string;
+  port: number;
+  /** Sent with every request to this endpoint. Pages in the browser don't know them. */
+  headers?: Record<string, string>;
+}
+
+export interface BrowserEndpoints {
+  /** The steel-browser API. */
+  api: Endpoint;
+  /** Chrome's remote debugging port. */
+  cdp: Endpoint;
+}
+
+export interface BrowserSpec {
+  sessionId: string;
+  env: Record<string, string>;
+  /** Stored with the browser, so a restarted manager can pick the session up again. */
+  metadata: Record<string, string>;
+}
+
+export interface BrowserInstance {
+  sessionId: string;
+  metadata: Record<string, string>;
+  /** Missing once the browser's environment has stopped. */
+  endpoints?: BrowserEndpoints;
+  /** Why it stopped, when it has. */
+  exit?: string;
+}
+
+/**
+ * Runs one steel-browser per session, each isolated from the others.
+ * Docker is the first implementation. Kubernetes, for example, would be another.
+ */
+export interface BrowserRunner {
+  /** Resolves once the browser's environment has started. The API may not answer yet. */
+  start(spec: BrowserSpec): Promise<BrowserEndpoints>;
+  /** Removes everything that belongs to the session. Does nothing when it is already gone. */
+  stop(sessionId: string): Promise<void>;
+  /** Everything this manager has started that has not been removed, stopped ones included. */
+  list(): Promise<BrowserInstance[]>;
+}

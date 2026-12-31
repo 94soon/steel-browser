@@ -14,6 +14,7 @@ import {
   PageInfo,
 } from "../../types/casting.js";
 import { getPageFavicon, getPageTitle, navigatePage } from "../../utils/casting.js";
+import { API_TOKEN_HEADER } from "../api-token.js";
 import { CastFormat, subscribeToScreencast } from "./page-screencast.js";
 
 export async function handleCastSession(
@@ -24,17 +25,14 @@ export async function handleCastSession(
   sessionService: SessionService,
   params: Record<string, string> | undefined,
 ): Promise<void> {
-  const id = request.url?.split("/sessions/")[1].split("/cast")[0];
-
-  if (!id) {
-    console.error("Cast Session ID not found");
-    socket.destroy();
-    return;
-  }
+  // The UI and the debug page connect to /v1/sessions/cast, which has no session ID and
+  // means the active session. An ID in the path must still match that session.
+  const path = request.url?.split("?", 1)[0] ?? "";
+  const id = path.match(/\/sessions\/([^/]+)\/cast$/)?.[1];
 
   const session = await sessionService.activeSession;
-  if (!session || session.id !== id) {
-    console.error(`Cast Session ${id} not found`);
+  if (!session || (id !== undefined && session.id !== id)) {
+    console.error(`Cast Session ${id ?? "(active)"} not found`);
     socket.destroy();
     return;
   }
@@ -179,6 +177,7 @@ export async function handleCastSession(
     try {
       browser = await puppeteer.connect({
         browserWSEndpoint: `ws://${env.HOST}:${env.PORT}`,
+        headers: env.API_TOKEN ? { [API_TOKEN_HEADER]: env.API_TOKEN } : undefined,
       });
 
       if (!browser) {

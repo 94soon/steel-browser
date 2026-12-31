@@ -81,6 +81,7 @@ const envSchema = z.object({
     .optional()
     .transform((val) => val === "true" || val === "1")
     .prefault("false"),
+  API_TOKEN: z.string().optional(),
   ENABLE_COMMANDS_API: z
     .string()
     .optional()

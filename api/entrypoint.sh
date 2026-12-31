@@ -72,7 +72,7 @@ start_nginx() {
         max_attempts=10
         attempt=1
         while [ $attempt -le $max_attempts ]; do
-            if nginx -t >/dev/null 2>&1; then
+            if nginx -t -c /app/api/nginx.conf >/dev/null 2>&1; then
                 log "Nginx started successfully"
                 return 0
             fi

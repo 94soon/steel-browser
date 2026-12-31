@@ -273,3 +273,42 @@ describe("handleCastSession cleanup", () => {
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("handleCastSession session lookup", () => {
+  const connect = async (url: string, activeSession: unknown = { id: "session-abc" }) => {
+    const socket = { destroy: vi.fn(), on: vi.fn() };
+    const wss = { handleUpgrade: vi.fn() };
+    await handleCastSession(
+      { url } as any,
+      socket as any,
+      Buffer.alloc(0),
+      wss as any,
+      { activeSession: Promise.resolve(activeSession) } as any,
+      {},
+    );
+    return { upgraded: wss.handleUpgrade.mock.calls.length > 0, socket };
+  };
+
+  it.each([
+    "/v1/sessions/cast",
+    "/v1/sessions/cast?tabInfo=true",
+    "/v1/sessions/cast?pageId=abc",
+    "/v1/sessions/session-abc/cast?tabInfo=true",
+  ])("connects %s to the active session", async (url) => {
+    const { upgraded, socket } = await connect(url);
+    expect(upgraded).toBe(true);
+    expect(socket.destroy).not.toHaveBeenCalled();
+  });
+
+  it("rejects an ID that is not the active session", async () => {
+    const { upgraded, socket } = await connect("/v1/sessions/other/cast?tabInfo=true");
+    expect(upgraded).toBe(false);
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+
+  it("rejects when there is no active session", async () => {
+    const { upgraded, socket } = await connect("/v1/sessions/cast", null);
+    expect(upgraded).toBe(false);
+    expect(socket.destroy).toHaveBeenCalled();
+  });
+});
