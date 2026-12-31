@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
-import { apiUrl, type SessionDetails } from "../api";
-import { useColorScheme, usePageId } from "../hooks";
+import { apiUrl, sessionPath, type Session } from "../api";
+import { useColorScheme } from "../hooks";
 import { Details } from "./details";
 import { Notice } from "./notice";
 
@@ -18,19 +18,22 @@ function LiveFrame({ url }: { url: string }) {
   const theme = useColorScheme();
 
   const src = useMemo(() => {
-    const target = new URL(url, window.location.href);
+    const target = new URL(url);
     target.searchParams.set("theme", theme);
     target.searchParams.set("clipboardBridge", "true");
     return target;
   }, [url, theme]);
 
   useEffect(() => {
-    const origin = src.origin;
+    // The sandboxed frame has no origin to name here. Only that frame gets these messages.
     const post = (message: Record<string, unknown>) =>
-      frame.current?.contentWindow?.postMessage(message, origin);
+      frame.current?.contentWindow?.postMessage(message, "*");
 
     const onMessage = async (event: MessageEvent<BridgeMessage | null>) => {
-      if (event.source !== frame.current?.contentWindow || event.origin !== origin) return;
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      // The frame's content comes from a browser container. It gets the clipboard only right
+      // after a key press or click, never on its own.
+      if (!navigator.userActivation.isActive) return;
       const { type, requestId, text } = event.data ?? {};
       if (type === "requestClipboardRead") {
         try {
@@ -85,69 +88,37 @@ function LiveFrame({ url }: { url: string }) {
       <iframe
         ref={frame}
         src={src.toString()}
-        title="Live browser"
+        title="실시간 화면"
         className="live-frame"
-        sandbox="allow-same-origin allow-scripts"
-        allow="clipboard-read; clipboard-write"
+        // Never allow-same-origin: it would let a page from the browser container read the key.
+        sandbox="allow-scripts allow-forms"
       />
     </div>
   );
 }
 
-function DevTools() {
-  const pageId = usePageId();
-  const query = pageId ? `?pageId=${encodeURIComponent(pageId)}` : "";
-
+export function Stage({ session, replayOpen }: { session: Session; replayOpen: boolean }) {
   return (
-    <div className="dock">
-      <iframe
-        title="Chrome DevTools"
-        className="dock-frame"
-        src={apiUrl(`/v1/devtools/inspector.html${query}`)}
-      />
-    </div>
-  );
-}
-
-export function Stage({
-  session,
-  devtoolsOpen,
-  replayOpen,
-}: {
-  session: SessionDetails;
-  devtoolsOpen: boolean;
-  replayOpen: boolean;
-}) {
-  const docked = devtoolsOpen && Boolean(session.debugUrl) && !replayOpen;
-
-  return (
-    <section
-      className="stage"
-      data-devtools={docked ? "open" : "closed"}
-      aria-label={replayOpen ? "Replay" : "Live view"}
-    >
+    <section className="stage" aria-label={replayOpen ? "다시 보기" : "실시간 화면"}>
       {replayOpen ? (
         <Suspense
           fallback={
             <div className="player">
-              <Notice title="Loading replay" busy />
+              <Notice title="다시 보기를 불러오는 중" busy />
             </div>
           }
         >
-          <Replay key={session.id} sessionId={session.id} />
+          <Replay sessionId={session.id} />
         </Suspense>
-      ) : session.debugUrl ? (
-        <LiveFrame url={session.debugUrl} />
-      ) : (
+      ) : session.isSelenium ? (
         <div className="player">
-          <Notice title="No live view">
-            {session.isSelenium
-              ? "Selenium sessions don't stream a live view."
-              : "This session doesn't have a live view."}
+          <Notice title="실시간 화면이 없어요">
+            Selenium 세션은 실시간 화면을 보여 주지 않아요.
           </Notice>
         </div>
+      ) : (
+        <LiveFrame url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)} />
       )}
-      {docked && <DevTools />}
       <div className="stage-details">
         <Details session={session} />
       </div>

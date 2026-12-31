@@ -180,7 +180,7 @@ function Player({
     setTime(offset);
   };
 
-  const playLabel = playing ? "Pause" : "Play";
+  const playLabel = playing ? "멈춤" : "재생";
 
   return (
     <>
@@ -208,7 +208,7 @@ function Player({
         <input
           type="range"
           className="replay-scrubber"
-          aria-label="Seek"
+          aria-label="재생 위치"
           min={0}
           max={total}
           step={SEEK_STEP_MS}
@@ -219,8 +219,11 @@ function Player({
           {formatDuration(time)} / {formatDuration(total)}
         </span>
         {truncated && (
-          <span className="replay-note" title="The API stopped keeping events for this session.">
-            Size limit reached
+          <span
+            className="replay-note"
+            title="기록이 한도를 넘어 그 뒤의 내용은 저장되지 않았어요."
+          >
+            기록 한도에 도달함
           </span>
         )}
       </div>
@@ -236,7 +239,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "loading") {
     return (
       <div className="player">
-        <Notice title="Loading recording" busy />
+        <Notice title="기록을 불러오는 중" busy />
       </div>
     );
   }
@@ -244,7 +247,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "unavailable") {
     return (
       <div className="player">
-        <Notice title="No replay">The API has no recording for this session.</Notice>
+        <Notice title="다시 보기가 없어요">이 세션에는 기록이 없어요.</Notice>
       </div>
     );
   }
@@ -252,9 +255,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (!tab || tab.events.length < 2) {
     return (
       <div className="player">
-        <Notice title="Nothing recorded yet">
-          Steel records pages in headless sessions. They show up here once a page loads.
-        </Notice>
+        <Notice title="아직 기록된 내용이 없어요">페이지가 열리면 여기에 나타나요.</Notice>
       </div>
     );
   }
@@ -264,12 +265,12 @@ export function Replay({ sessionId }: { sessionId: string }) {
       {tabs.length > 1 && (
         <div className="replay-tabs">
           <Segmented
-            label="Recorded tabs"
+            label="기록된 탭"
             value={tab.id}
             onChange={setSelected}
             options={tabs.map(({ id, href }, index) => ({
               value: id,
-              label: <span title={href}>Tab {index + 1}</span>,
+              label: <span title={href}>탭 {index + 1}</span>,
             }))}
           />
         </div>

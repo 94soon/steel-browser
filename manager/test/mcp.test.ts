@@ -162,7 +162,7 @@ describe("what is open to the internet", () => {
     const { linkToken } = sessions.get({ ownerId: "alice" }, id);
     for (const path of [
       "/",
-      "/dashboard.js",
+      "/icon.svg",
       "/v1/sessions",
       `/v1/sessions/${id}`,
       `/s/${id}/${linkToken}/v1/sessions/debug`,

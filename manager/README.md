@@ -28,6 +28,8 @@
 
 4. 같은 컴퓨터에서 <http://localhost:3000>을 열고 `.env`의 키를 넣으면 관리 페이지가 나옵니다.
 
+관리 페이지는 steel-browser의 원래 화면([`ui/`](../ui/README.md))에 여러 세션 관리를 더한 것입니다. 왼쪽 목록에서 세션을 고르면 그 세션의 실시간 화면, 로그, 다시 보기, 개발자 도구를 쓸 수 있습니다. 로그와 다시 보기는 세션이 끝나면 함께 지워집니다.
+
 서버는 그 컴퓨터 안에서만 열립니다. 다른 컴퓨터에서 쓰려면 그 컴퓨터에서 SSH 터널을 열고 <http://localhost:3000>에 접속합니다.
 
 ```bash
@@ -132,6 +134,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 
 - 관리 서버는 컨테이너를 띄우려고 Docker 소켓을 씁니다. 이 권한은 그 컴퓨터의 관리자 권한과 같으므로, 관리 페이지의 포트(3000)를 인터넷에 열지 마세요.
 - 인터넷에 여는 것은 MCP 포트(3001)뿐입니다. 비밀 키나 승인으로 받은 토큰이 없으면 도구를 쓸 수 없습니다. 승인은 Claude의 정해진 주소와 사용자 컴퓨터의 프로그램에만 됩니다.
+- 세션의 화면은 관리 페이지와 분리된 프레임에서만 보여 줍니다. 브라우저 컨테이너가 해킹되어도 관리 페이지의 비밀 키를 읽지 못하게 하려는 것입니다. 개발자 도구는 이 분리 안에서 켜지지 않아 새 탭에서 엽니다.
 - 토큰은 1시간마다 새로 받고, 30일 동안 쓰지 않으면 다시 승인해야 합니다. 모든 연결을 바로 끊으려면 `.env`의 `API_KEY`를 바꾸고 `docker compose up -d`를 실행합니다.
 - 임시 주소로 오가는 내용은 Cloudflare를 거칩니다. 비밀 키와 화면도 포함됩니다.
 - 웹페이지에 숨은 지시문이 AI를 속일 수 있습니다. 결제나 전송처럼 되돌릴 수 없는 일은 Claude의 도구 승인을 켜 두고 확인하세요.
@@ -143,6 +146,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 
 ```bash
 npm ci
+(cd .. && npm ci && npm run build:manager -w ui)   # 관리 페이지
 npm test              # 가짜 브라우저로 빠르게
 npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 먼저 실행
 ```
@@ -157,4 +161,5 @@ npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 �
 | `src/mcp/oauth.ts` | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
 | `src/mcp/tools.ts`, `src/mcp/commands.ts` | AI가 쓰는 도구, 페이지 조작과 결과 정리 |
 | `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면 |
-| `src/app.ts`, `src/proxy.ts` | API와 세션으로의 전달 |
+| `src/app.ts`, `src/proxy.ts` | API와 세션으로의 전달, 관리 페이지 |
+| `../ui` | 관리 페이지 화면 |

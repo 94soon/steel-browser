@@ -1,7 +1,21 @@
 import type { eventWithTime } from "rrweb";
-import type { CreateSession, MultipleSessions, ReleaseSession, SessionDetails } from "./client";
+import type {
+  CreateSession,
+  GetSessionLiveDetailsResponse,
+  ReleaseSession,
+  SessionDetails,
+} from "./client";
 
-export type { SessionDetails };
+/** A session as the session manager (manager/) or a single steel-browser describes it. */
+export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "duration" | "timeout"> &
+  Partial<SessionDetails> & {
+    expiresAt?: string;
+    endedAt?: string;
+    endReason?: string;
+    error?: string;
+  };
+
+export type SessionList = { sessions: Session[]; maxSessions?: number };
 
 export type RecordedEvent = eventWithTime | string;
 
@@ -25,26 +39,70 @@ export function wsUrl(path: string): string {
   return url.toString();
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiUrl(path), init);
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
-    throw new Error(
-      typeof body?.message === "string"
-        ? body.message
-        : `Request to ${path} failed with ${response.status}`,
-    );
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
   }
-  return (await response.json()) as T;
 }
 
-export async function getActiveSession(signal: AbortSignal): Promise<SessionDetails | null> {
-  const { sessions } = await request<MultipleSessions>("/v1/sessions", { signal });
-  return sessions[0] ?? null;
+// Kept only until the tab closes, and never shared with other tabs.
+const KEY_STORAGE = "steel-manager:key";
+
+export function hasApiKey(): boolean {
+  return sessionStorage.getItem(KEY_STORAGE) !== null;
 }
 
-export function createSession(body: CreateSession): Promise<SessionDetails> {
-  return request<SessionDetails>("/v1/sessions", {
+export function setApiKey(key: string | null): void {
+  if (key === null) sessionStorage.removeItem(KEY_STORAGE);
+  else sessionStorage.setItem(KEY_STORAGE, key);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const key = sessionStorage.getItem(KEY_STORAGE);
+  if (key !== null) headers.set("steel-api-key", key);
+  const response = await fetch(apiUrl(path), { ...init, headers });
+  if (response.ok) return (await response.json()) as T;
+  const body = (await response.json().catch(() => null)) as {
+    message?: unknown;
+    code?: string;
+  } | null;
+  throw new ApiError(
+    typeof body?.message === "string"
+      ? body.message
+      : `Request to ${path} failed with ${response.status}`,
+    response.status,
+    body?.code,
+  );
+}
+
+export function getSessions(signal: AbortSignal): Promise<SessionList> {
+  return request<SessionList>("/v1/sessions", { signal });
+}
+
+export function getLiveDetails(
+  id: string,
+  signal: AbortSignal,
+): Promise<GetSessionLiveDetailsResponse> {
+  return request(`/v1/sessions/${encodeURIComponent(id)}/live-details`, { signal });
+}
+
+/**
+ * Where one session's own pages and sockets are. The session manager gives each session a link
+ * such as /s/<id>/<token>. A single steel-browser has them at its root.
+ */
+export function sessionPath(session: Session): string {
+  const { pathname } = new URL(session.debugUrl!, window.location.href);
+  return /\/s\/[^/]+\/[^/]+(?=\/v1\/sessions\/debug$)/.exec(pathname)?.[0] ?? "";
+}
+
+/** Only the session manager ends a session by itself after `timeout` milliseconds. */
+export function createSession(body: CreateSession & { timeout: number }): Promise<Session> {
+  return request<Session>("/v1/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -63,8 +121,10 @@ export async function getRecording(
   signal: AbortSignal,
 ): Promise<RecordingPage | null> {
   const path = `/v1/sessions/${encodeURIComponent(sessionId)}/recording?after=${after}`;
-  const response = await fetch(apiUrl(path), { signal });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Request to ${path} failed with ${response.status}`);
-  return (await response.json()) as RecordingPage;
+  try {
+    return await request<RecordingPage>(path, { signal });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }

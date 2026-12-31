@@ -1,5 +1,9 @@
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { pino } from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
@@ -368,6 +372,39 @@ describe("reaching a browser", () => {
       socket.on("error", () => {});
       const [, response] = await once(socket, "unexpected-response");
       expect(response.statusCode, path).toBe(status);
+    }
+  });
+});
+
+describe("dashboard", () => {
+  it("serves the built files and nothing around them", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "dashboard-"));
+    try {
+      await mkdir(join(dir, "dist", "assets"), { recursive: true });
+      await writeFile(join(dir, "dist", "index.html"), "<title>page</title>");
+      await writeFile(join(dir, "dist", "assets", "app-1a2b.js"), "1");
+      await writeFile(join(dir, "secret.js"), "secret");
+      await app.close();
+      app = await buildApp({
+        sessions,
+        authenticate: apiKeyAuthenticator(KEY),
+        dashboardDir: pathToFileURL(`${join(dir, "dist")}/`),
+      });
+
+      const page = await app.inject("/");
+      expect([page.statusCode, page.body]).toEqual([200, "<title>page</title>"]);
+      expect(page.headers["cache-control"]).toBe("no-cache");
+      const policy = String(page.headers["content-security-policy"]);
+      expect(policy).toContain("default-src 'none'; script-src 'self';");
+      expect(policy).toContain("frame-ancestors 'none'");
+      const script = await app.inject("/assets/app-1a2b.js");
+      expect(script.headers["content-type"]).toContain("text/javascript");
+      expect(script.headers["cache-control"]).toContain("immutable");
+      for (const path of ["/../secret.js", "/assets/%2e%2e/%2e%2e/secret.js"]) {
+        expect((await app.inject(path)).statusCode, path).toBe(404);
+      }
+    } finally {
+      await rm(dir, { recursive: true });
     }
   });
 });

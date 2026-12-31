@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useRef, useState } from "react";
-import type { SessionDetails } from "../api";
+import { sessionPath, type Session } from "../api";
 import { useLogs, type LogEntry } from "../hooks";
 import { CopyButton } from "./copy-button";
 import { ArrowDownIcon, CrossIcon, SearchIcon } from "./icons";
@@ -28,13 +28,13 @@ function downloadJson(name: string, data: unknown) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function SessionConsole({ session, hidden }: { session: SessionDetails; hidden: boolean }) {
+export function SessionConsole({ session, hidden }: { session: Session; hidden: boolean }) {
   const [scrolled, setScrolled] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query.trim().toLowerCase());
   const input = useRef<HTMLInputElement>(null);
-  const logs = useLogs();
+  const logs = useLogs(sessionPath(session));
 
   const visible = useMemo(
     () => logs.filter((entry) => matches(entry, filter, search)),
@@ -47,21 +47,21 @@ export function SessionConsole({ session, hidden }: { session: SessionDetails; h
   const events = () => visible.map((entry) => entry.event);
 
   return (
-    <section className="console" aria-label="Logs" hidden={hidden}>
+    <section className="console" aria-label="로그" hidden={hidden}>
       <div className="console-head" data-scrolled={scrolled}>
         <div className="console-bar">
           <Segmented
-            label="Filter logs"
+            label="로그 종류"
             value={filter}
             onChange={setFilter}
             options={[
-              { value: "all", label: "All" },
-              { value: "console", label: "Console" },
+              { value: "all", label: "전체" },
+              { value: "console", label: "콘솔" },
               {
                 value: "errors",
                 label: (
                   <>
-                    Errors
+                    오류
                     {errorCount > 0 && <span className="segment-count">{errorCount}</span>}
                   </>
                 ),
@@ -72,18 +72,16 @@ export function SessionConsole({ session, hidden }: { session: SessionDetails; h
             <CopyButton
               className="round-button"
               value={() => JSON.stringify(events(), null, 2)}
-              label="Copy logs"
+              label="로그 복사"
               disabled={visible.length === 0}
             />
             <button
               type="button"
               className="round-button"
-              aria-label="Download logs"
-              title="Download logs"
+              aria-label="로그 내려받기"
+              title="로그 내려받기"
               disabled={visible.length === 0}
-              onClick={() =>
-                downloadJson(`steel-session-${session.id.slice(0, 8)}-logs.json`, events())
-              }
+              onClick={() => downloadJson(`session-${session.id.slice(0, 8)}-logs.json`, events())}
             >
               <ArrowDownIcon />
             </button>
@@ -97,8 +95,8 @@ export function SessionConsole({ session, hidden }: { session: SessionDetails; h
               className="search-input"
               type="search"
               value={query}
-              placeholder="Search logs"
-              aria-label="Search logs"
+              placeholder="로그 검색"
+              aria-label="로그 검색"
               spellCheck={false}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -106,8 +104,8 @@ export function SessionConsole({ session, hidden }: { session: SessionDetails; h
               <button
                 type="button"
                 className="search-clear"
-                aria-label="Clear search"
-                title="Clear search"
+                aria-label="검색어 지우기"
+                title="검색어 지우기"
                 onClick={() => {
                   setQuery("");
                   input.current?.focus();
@@ -121,7 +119,7 @@ export function SessionConsole({ session, hidden }: { session: SessionDetails; h
       </div>
       <Logs
         entries={visible}
-        empty={logs.length === 0 ? "Waiting for browser events…" : "No logs match."}
+        empty={logs.length === 0 ? "브라우저 기록을 기다리는 중…" : "찾는 로그가 없어요."}
         onScrolledChange={setScrolled}
       />
     </section>
