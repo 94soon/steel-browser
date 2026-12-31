@@ -1,0 +1,199 @@
+import { randomBytes } from "node:crypto";
+import type { Endpoint } from "../runners/runner.js";
+import { ApiError } from "../errors.js";
+
+const REQUEST_TIMEOUT_MS = 30_000;
+/** steel-browser stops an execution after 60 seconds, plus the time it waits in the queue. */
+const EXECUTION_TIMEOUT_MS = 120_000;
+/** Claude Code refuses results of more than 25,000 tokens, and Korean needs about one a letter. */
+export const MAX_TEXT = 20_000;
+/** What comes back without being asked for, after a step or on a new page, is kept shorter. */
+export const MAX_PAGE = 8_000;
+
+interface ErrorInfo {
+  code: string;
+  message: string;
+  reason?: string;
+}
+
+interface CommandResult {
+  command: string;
+  ok: boolean;
+  effect: string;
+  error?: ErrorInfo;
+  snapshot?: string;
+  value?: unknown;
+  data?: string;
+  format?: string;
+  tabs?: { tab: string; url: string; title: string }[];
+  opened?: string[];
+  loading?: boolean;
+  moved?: boolean;
+  navigated?: boolean;
+}
+
+/** An answer of steel-browser's Commands API. See docs/COMMANDS.md. */
+export interface Execution {
+  id: string;
+  state: "running" | "completed" | "failed" | "cancelled" | "timeout";
+  effect: "none" | "applied" | "unknown";
+  results: CommandResult[];
+  stopped?: ErrorInfo;
+  observe?: { snapshot?: string; diff?: string; full?: boolean; error?: ErrorInfo };
+  page: { tab: string; url: string; title: string } | null;
+  dialog?: { id: string; type: string; message: string };
+  held?: unknown[];
+  next?: string;
+  epochChanged?: boolean;
+  replayed: boolean;
+}
+
+export interface CommandRequest {
+  commands: Record<string, unknown>[];
+  after?: string;
+  observe?: Record<string, unknown>;
+}
+
+async function call(api: Endpoint, path: string, init?: RequestInit): Promise<Execution> {
+  let response: Response;
+  let body: any;
+  try {
+    response = await fetch(`http://${api.host}:${api.port}${path}`, {
+      ...init,
+      headers: { ...api.headers, ...init?.headers },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    body = await response.json();
+  } catch {
+    throw new ApiError(
+      502,
+      "browser_unreachable",
+      "The browser did not answer. The steps may have run, so look at the page before you repeat them.",
+    );
+  }
+  if (response.ok) return body as Execution;
+  const next = typeof body.next === "string" ? ` Use after: ${body.next}` : "";
+  throw new ApiError(
+    response.status,
+    body.error?.code ?? "browser_error",
+    `${body.error?.message ?? "The browser refused the request."}${next}`,
+  );
+}
+
+/** Runs commands and waits until they are done. */
+export async function runCommands(
+  api: Endpoint,
+  sessionId: string,
+  request: CommandRequest,
+): Promise<Execution> {
+  const base = `/v1/sessions/${sessionId}/commands`;
+  let execution = await call(api, base, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  const deadline = Date.now() + EXECUTION_TIMEOUT_MS;
+  while (execution.state === "running" && Date.now() < deadline) {
+    // Each of these waits up to 20 seconds on the other side.
+    execution = await call(api, `${base}/executions/${execution.id}`);
+  }
+  return execution;
+}
+
+/** Cuts a text to `max` characters, at the end of a line if there is one. */
+export function clip(text: string, offset = 0, max = MAX_TEXT): string {
+  if (offset + max >= text.length) return text.slice(offset);
+  const lineEnd = text.lastIndexOf("\n", offset + max) + 1;
+  const end = lineEnd > offset ? lineEnd : offset + max;
+  const left = `${text.length - end} more characters. Read on with read_page and offset ${end}`;
+  const tip = max < MAX_TEXT ? ', or read an article with read_page as "text"' : "";
+  return `${text.slice(offset, end).trimEnd()}\n[${left}${tip}.]`;
+}
+
+const reason = (error: ErrorInfo) =>
+  `${error.code}${error.reason ? ` (${error.reason})` : ""}: ${error.message}`;
+
+const HINTS: Record<string, string> = {
+  stale_ref: "The page changed. Use a ref from the newest page content, or call read_page.",
+  element_not_found: "Call read_page to see what is on the page now.",
+  not_actionable: "Something else may be in the way. Call read_page or screenshot to see it.",
+  dialog_pending: 'Answer the open dialog with a step such as {"do":"dialog","action":"accept"}.',
+  tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
+};
+
+/**
+ * Web pages can contain text that reads like instructions. The random mark means that a page
+ * can't fake the end of its own text.
+ */
+function fromPage(text: string): string {
+  const mark = randomBytes(4).toString("hex");
+  return `<web-page-${mark}>\n${text}\n</web-page-${mark}>`;
+}
+
+/** Shortens a snapshot, or the difference between two, without losing text or refs. */
+function tidy(snapshot: string): string {
+  return snapshot
+    .split("\n")
+    .filter((line) => !/^[-+ ]?\s*- (generic|paragraph|none)$/.test(line))
+    .map((line) => line.replace(/^([-+ ]?\s*- )StaticText /, "$1"))
+    .join("\n");
+}
+
+/** What an AI needs to know about an execution, in as few words as possible. */
+export function describeExecution(execution: Execution, offset = 0): string {
+  const { results, observe, page, dialog, stopped } = execution;
+  const facts: string[] = [];
+  const content: string[] = [];
+
+  if (page) content.push(`${page.title || "(no title)"} | ${page.url} | tab ${page.tab}`);
+  results.forEach((result, index) => {
+    const step = `Step ${index + 1} (${result.command})`;
+    if (!result.ok) {
+      // Error messages can quote the page.
+      content.push(`${step} failed. ${result.error ? reason(result.error) : ""}`);
+      facts.push(`${step} failed, and the steps after it did not run.`);
+      const hint = HINTS[result.error?.code ?? ""];
+      if (hint) facts.push(hint);
+    }
+    if (result.opened?.length) facts.push(`${step} opened tab ${result.opened.join(", ")}.`);
+    if (result.loading) facts.push(`${step}: the page is still loading.`);
+    if (result.moved === false) facts.push(`${step}: nothing scrolled.`);
+    if (result.navigated === false) facts.push(`${step}: there was no page to go to.`);
+    if (result.snapshot !== undefined) content.push(clip(tidy(result.snapshot), offset));
+    if (result.value !== undefined) {
+      const value = result.value;
+      content.push(clip(typeof value === "string" ? value : JSON.stringify(value), offset));
+    }
+    for (const tab of result.tabs ?? []) content.push(`${tab.tab}: ${tab.title} | ${tab.url}`);
+  });
+
+  if (observe?.snapshot !== undefined) content.push(clip(tidy(observe.snapshot), 0, MAX_PAGE));
+  if (observe?.diff !== undefined) {
+    if (observe.diff) {
+      const diff = tidy(observe.diff);
+      const cut = diff.length > MAX_PAGE ? "\n[Cut off. Call read_page for the rest.]" : "";
+      content.push(`Changes on the page:\n${diff.slice(0, MAX_PAGE)}${cut}`);
+    } else facts.push("The page's text and controls did not change.");
+  }
+  if (observe?.error) content.push(`Could not read the page. ${reason(observe.error)}`);
+  if (dialog) {
+    content.push(`Open ${dialog.type} dialog ${dialog.id}: ${dialog.message}`);
+    if (!facts.includes(HINTS.dialog_pending!)) facts.push(HINTS.dialog_pending!);
+  }
+
+  if (stopped) facts.unshift(`Stopped early. ${reason(stopped)}`);
+  if (execution.state === "running") facts.unshift("The steps are still running.");
+  if (results.some(({ ok }) => !ok) || stopped) {
+    if (execution.effect === "applied") facts.push("The page was changed before that.");
+    if (execution.effect === "unknown") {
+      facts.push("The page may have changed. Look at it before you repeat a step.");
+    }
+  }
+  if (execution.replayed) {
+    facts.unshift("This was already done. Here is the earlier result, and nothing ran again.");
+  } else if (execution.epochChanged) {
+    facts.push("Something else also changed the page since your last step.");
+  }
+  if (execution.next) facts.push(`after: ${execution.next}`);
+  return [...facts, ...(content.length > 0 ? [fromPage(content.join("\n"))] : [])].join("\n");
+}

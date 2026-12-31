@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { apiKeyAuthenticator } from "./auth.js";
 import { loadConfig, type Config } from "./config.js";
+import { buildMcpApp } from "./mcp/app.js";
+import { OAuthServer } from "./mcp/oauth.js";
+import { BrowserTools } from "./mcp/tools.js";
 import { DockerRunner } from "./runners/docker.js";
 import { SessionManager } from "./sessions.js";
 import { pino } from "pino";
@@ -26,9 +29,19 @@ const runner = new DockerRunner({
   selfContainer: config.MANAGER_IN_DOCKER ? config.MANAGER_CONTAINER : undefined,
 });
 const sessions = new SessionManager(runner, config, log);
-const app = await buildApp({
+const authenticate = apiKeyAuthenticator(config.API_KEY);
+const app = await buildApp({ sessions, authenticate, loggerInstance: log });
+const tools = await BrowserTools.create({
   sessions,
-  authenticate: apiKeyAuthenticator(config.API_KEY),
+  log,
+  dashboardUrl: config.PUBLIC_URL,
+  allowScripts: config.MCP_ALLOW_SCRIPTS,
+});
+const mcp = await buildMcpApp({
+  tools,
+  oauth: new OAuthServer(config.API_KEY),
+  authenticate,
+  publicUrl: config.MCP_PUBLIC_URL,
   loggerInstance: log,
 });
 
@@ -39,8 +52,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     shuttingDown = true;
     log.info(`${signal} received, ending all sessions`);
     try {
+      tools.close();
       await sessions.close();
-      await app.close();
+      await Promise.all([app.close(), mcp.close()]);
       process.exit(0);
     } catch (error) {
       log.error(error);
@@ -52,6 +66,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 try {
   await sessions.start();
   await app.listen({ host: config.HOST, port: config.PORT });
+  await mcp.listen({ host: config.HOST, port: config.MCP_PORT });
 } catch (error) {
   log.error(error);
   process.exit(1);

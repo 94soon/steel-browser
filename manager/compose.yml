@@ -24,12 +24,16 @@ services:
     ports:
       # This computer only. Use a private network such as Tailscale to reach it from elsewhere.
       - "127.0.0.1:${PORT:-3000}:3000"
+      - "127.0.0.1:${MCP_PORT:-3001}:3001"
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
     environment:
       API_KEY: ${API_KEY:?Create .env first. See README.md}
       HOST: 0.0.0.0
       PORT: "3000"
+      MCP_PORT: "3001"
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      MCP_ALLOW_SCRIPTS: ${MCP_ALLOW_SCRIPTS:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}
       MANAGER_IN_DOCKER: "true"
       MAX_SESSIONS: ${MAX_SESSIONS:-}
@@ -38,6 +42,17 @@ services:
       BROWSER_MEMORY_MB: ${BROWSER_MEMORY_MB:-}
       CHROME_SANDBOX: ${CHROME_SANDBOX:-}
       ALLOW_PRIVATE_NETWORKS: ${ALLOW_PRIVATE_NETWORKS:-}
+
+  # Gives the MCP server, and nothing else, a temporary address on the internet. It runs only
+  # when asked for, and does not come back after a restart. See connect-claude.sh.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [tunnel]
+    command: tunnel --no-autoupdate --url http://manager:3001
+    restart: "no"
+    depends_on:
+      manager:
+        condition: service_healthy
 
 networks:
   default:

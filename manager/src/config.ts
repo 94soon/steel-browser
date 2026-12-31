@@ -10,6 +10,15 @@ const envSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
   PORT: positiveInt(3000),
   PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
+  // The MCP server for AI apps. Only this port is meant to be opened to the internet.
+  MCP_PORT: positiveInt(3001),
+  // Its address when that is fixed. Without it, each request's own address is used.
+  MCP_PUBLIC_URL: z
+    .url({ protocol: /^https?$/ })
+    .transform((url) => new URL(url).origin)
+    .optional(),
+  // Adds a tool that lets an AI run any JavaScript in a page.
+  MCP_ALLOW_SCRIPTS: z.stringbool().default(false),
   MAX_SESSIONS: positiveInt(3),
   SESSION_TIMEOUT_MS: positiveInt(30 * 60_000),
   MAX_SESSION_TIMEOUT_MS: positiveInt(24 * 60 * 60_000).pipe(
