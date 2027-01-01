@@ -137,13 +137,6 @@ export function TopBar({
             <LogsIcon />
           </ToggleButton>
           <ToggleButton
-            label={side === "details" ? "Hide details" : "Show details"}
-            pressed={side === "details"}
-            onClick={() => toggle("details")}
-          >
-            <InfoIcon />
-          </ToggleButton>
-          <ToggleButton
             label={replayOpen ? "Show live view" : "Show replay"}
             pressed={replayOpen}
             onClick={onToggleReplay}
@@ -151,6 +144,13 @@ export function TopBar({
             <ReplayIcon />
           </ToggleButton>
           <DevToolsLink key={session.id} path={sessionPath(session)} />
+          <ToggleButton
+            label={side === "details" ? "Hide details" : "Show details"}
+            pressed={side === "details"}
+            onClick={() => toggle("details")}
+          >
+            <InfoIcon />
+          </ToggleButton>
         </div>
       )}
       <nav className="crumbs" aria-label="Breadcrumb">

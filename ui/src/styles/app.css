@@ -366,12 +366,10 @@ p {
 .meta {
   display: flex;
   flex: 1;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   container-type: inline-size;
   color: var(--sand-11);
-  font-size: 12px;
-  line-height: 18px;
   white-space: nowrap;
 }
 
@@ -388,6 +386,11 @@ p {
   text-overflow: ellipsis;
 }
 
+.meta-title + .meta-facts::before {
+  content: "·";
+  margin-right: 6px;
+}
+
 @container (max-width: 240px) {
   .meta-host {
     display: none;
@@ -395,12 +398,13 @@ p {
 }
 
 @container (max-width: 120px) {
-  .meta-title {
+  .meta-title,
+  .meta-title + .meta-facts::before {
     display: none;
   }
 }
 
-@container (max-width: 64px) {
+@container (max-width: 72px) {
   .meta-facts {
     display: none;
   }
@@ -1296,28 +1300,39 @@ p {
     box-shadow: none;
   }
 
+  /* Two rows: the icons and buttons, then the session. */
   .top-bar {
-    display: flex;
     flex-wrap: wrap;
     gap: 0;
     height: auto;
-    padding: 4px var(--gutter) 8px;
+    padding: 4px var(--gutter);
+  }
+
+  .top-bar::before {
+    content: "";
+    flex: 1 0 100%;
+    order: 1;
   }
 
   .crumbs,
   .meta {
-    flex: 1 0 100%;
+    order: 2;
   }
 
   .crumbs {
-    height: 44px;
+    flex-shrink: 0;
+    height: 40px;
+  }
+
+  .crumbs:first-child {
+    padding-left: 0;
   }
 
   button.crumb-parent {
     display: flex;
     align-items: center;
     gap: 2px;
-    height: 44px;
+    height: 40px;
     margin-left: -5px;
     padding: 0;
     border: 0;
@@ -1327,18 +1342,24 @@ p {
 
   .crumb-copy {
     width: 32px;
-    height: 44px;
+    height: 40px;
     margin-left: -8px;
   }
 
+  /* The title and address are right below, in the live view. */
   .meta {
-    margin-bottom: 4px;
+    justify-content: flex-end;
+  }
+
+  .meta-title,
+  .meta-title + .meta-facts::before,
+  .meta-host {
+    display: none;
   }
 
   .bar-icons {
-    order: 1;
     gap: 0;
-    margin-left: -4px;
+    margin-left: -12px;
   }
 
   /* A larger target around a background of the same size. */
@@ -1361,7 +1382,7 @@ p {
   }
 
   .top-bar-actions {
-    order: 2;
+    min-height: 44px;
     gap: 8px;
   }
 
@@ -1440,6 +1461,10 @@ p {
 
 /* Keeps the icons and both buttons on one row. */
 @media (max-width: 379px) {
+  .bar-icons {
+    margin-left: -10px;
+  }
+
   .bar-icons .bar-button {
     width: 36px;
     padding: 6px 2px;
