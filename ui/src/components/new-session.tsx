@@ -70,7 +70,7 @@ export function NewSessionButton({ onStarted }: { onStarted: (session: Session) 
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        Start<span className="word"> session</span>
+        Start session
         <KeyChip k="S" />
       </button>
       <dialog

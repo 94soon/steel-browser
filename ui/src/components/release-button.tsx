@@ -31,12 +31,12 @@ export function ReleaseButton({
     <>
       <button
         type="button"
-        className="button"
-        data-variant="quiet-danger"
+        className="pill-button"
+        data-variant="danger"
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        Release<span className="word"> session</span>
+        Release session
       </button>
       <dialog
         ref={dialog}

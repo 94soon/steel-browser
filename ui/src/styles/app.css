@@ -232,7 +232,6 @@ p {
 .panel {
   --gutter: 16px;
   --side: 3;
-  --icons: 2;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -243,41 +242,31 @@ p {
   box-shadow: var(--shadow-panel);
 }
 
-.top-bar,
-.workspace {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  column-gap: var(--gutter);
-  padding: 0 var(--gutter);
+.top-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 52px;
+  padding: 0 8px;
 }
 
-.top-bar {
-  flex-shrink: 0;
-  align-items: center;
-  height: 56px;
+.top-bar::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 0.5px;
+  background: var(--hairline);
+  pointer-events: none;
 }
 
 .bar-icons {
   display: flex;
-  grid-row: 1;
-  grid-column: 1 / span var(--side);
-  gap: 4px;
-}
-
-.lead {
-  display: flex;
-  grid-row: 1;
-  grid-column: 1 / -1;
-  align-items: center;
-  min-width: 0;
-}
-
-.panel[data-side] .lead {
-  grid-column: calc(var(--side) + 1) / -1;
-}
-
-.panel[data-side="none"] .lead {
-  grid-column: calc(var(--icons) + 1) / -1;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
 .bar-button {
@@ -286,13 +275,13 @@ p {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-button);
   background: transparent;
-  color: var(--sand-11);
+  color: var(--sand-10);
   cursor: pointer;
   transition:
     color 0.15s var(--ease-out),
@@ -300,38 +289,34 @@ p {
 }
 
 .bar-button:hover {
-  background-color: var(--sand-3);
+  background-color: var(--sand-2);
   color: var(--sand-12);
 }
 
 .bar-button[aria-pressed="true"] {
-  background-color: var(--sand-4);
   color: var(--sand-12);
 }
 
 .bar-button[data-alert]::after {
   content: "";
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 7px;
+  right: 7px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--red-9);
 }
 
-.place {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
 .crumbs {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  height: 20px;
+}
+
+.crumbs:first-child {
+  padding-left: 8px;
 }
 
 .crumb-parent {
@@ -341,7 +326,6 @@ p {
 
 .crumb-sep {
   flex-shrink: 0;
-  margin: 0 -4px;
   color: var(--sand-8);
 }
 
@@ -358,7 +342,7 @@ p {
   justify-content: center;
   flex-shrink: 0;
   width: 24px;
-  height: 20px;
+  height: 24px;
   margin-left: -2px;
   padding: 0;
   border: 0;
@@ -378,53 +362,100 @@ p {
   height: 14px;
 }
 
+/* Takes the room that the session ID leaves, and drops the least useful parts first. */
 .meta {
   display: flex;
+  flex: 1;
   gap: 8px;
   min-width: 0;
+  container-type: inline-size;
   color: var(--sand-11);
   font-size: 12px;
-  line-height: 16px;
+  line-height: 18px;
   white-space: nowrap;
 }
 
-.meta-title,
-.meta-facts {
+.meta-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The title gives way first, so that the time left stays in view. */
-.meta-title {
-  flex: 0 1000 auto;
-  color: var(--sand-12);
+.meta-facts {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 240px) {
+  .meta-host {
+    display: none;
+  }
+}
+
+@container (max-width: 120px) {
+  .meta-title {
+    display: none;
+  }
+}
+
+@container (max-width: 64px) {
+  .meta-facts {
+    display: none;
+  }
 }
 
 .top-bar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-shrink: 0;
   margin-left: auto;
-  padding-left: 16px;
 }
 
 .top-bar-actions > .button {
-  gap: 0;
-  height: 32px;
-  padding: 0 12px;
+  padding-left: 10px;
 }
 
-.word {
-  white-space: pre;
+.pill-button {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--button-bg);
+  box-shadow: var(--shadow-pill);
+  color: var(--sand-12);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.15s var(--ease-out),
+    scale 0.15s var(--ease-out);
+}
+
+.pill-button:hover {
+  background: var(--button-hover-bg);
+}
+
+.pill-button:active {
+  scale: 0.97;
+}
+
+.pill-button[data-variant="danger"] {
+  color: var(--red-11);
 }
 
 .workspace {
+  display: grid;
   flex: 1;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
+  column-gap: var(--gutter);
   min-height: 0;
-  padding-bottom: var(--gutter);
+  padding: 4px var(--gutter) var(--gutter);
 }
 
 .side {
@@ -742,6 +773,11 @@ p {
   overflow: hidden;
 }
 
+/* Without tabs above it, keeps clear of the line under the top bar. */
+.replay-viewport:first-child {
+  margin-top: 12px;
+}
+
 .replay-root {
   position: absolute;
   top: 0;
@@ -894,10 +930,6 @@ p {
   color: #ffffff;
 }
 
-.button[data-variant="quiet-danger"] {
-  color: var(--red-11);
-}
-
 .button[data-variant="primary"]:hover {
   background: var(--sand-12);
   filter: brightness(0.95);
@@ -923,7 +955,7 @@ p {
   line-height: 1;
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 768px) {
   .top-bar-actions > .button:has(> .key-chip) {
     padding-right: 7px;
   }
@@ -1227,21 +1259,9 @@ p {
   }
 }
 
-@media (max-width: 1279px) {
-  .panel {
-    --icons: 3;
-  }
-}
-
 @media (max-width: 1099px) {
   .panel {
     --side: 5;
-  }
-
-  /* Leaves the room to what is open. */
-  .top-bar .word,
-  .top-bar .key-chip {
-    display: none;
   }
 }
 
@@ -1282,11 +1302,6 @@ p {
     gap: 0;
     height: auto;
     padding: 4px var(--gutter) 8px;
-  }
-
-  .lead,
-  .place {
-    display: contents;
   }
 
   .crumbs,
@@ -1347,16 +1362,15 @@ p {
 
   .top-bar-actions {
     order: 2;
-    padding: 0;
+    gap: 8px;
   }
 
   .top-bar-actions > .button {
-    height: 36px;
     padding: 0 10px;
   }
 
-  .top-bar .word {
-    display: inline;
+  .top-bar-actions > .pill-button {
+    height: 36px;
   }
 
   .workspace {
@@ -1424,9 +1438,24 @@ p {
   }
 }
 
+/* Keeps the icons and both buttons on one row. */
 @media (max-width: 379px) {
-  .top-bar .word {
-    display: none;
+  .bar-icons .bar-button {
+    width: 36px;
+    padding: 6px 2px;
+  }
+
+  .bar-icons .bar-button[data-alert]::after {
+    right: 7px;
+  }
+
+  .top-bar-actions {
+    gap: 6px;
+  }
+
+  .top-bar-actions > .button,
+  .top-bar-actions > .pill-button {
+    padding: 0 8px;
   }
 }
 

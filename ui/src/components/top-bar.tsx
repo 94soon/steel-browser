@@ -81,13 +81,15 @@ function Meta({ session, page }: { session: Session; page: OpenPage | undefined 
 
   const blank = !page || page.url === "about:blank";
   const host = !blank && URL.canParse(page.url) ? new URL(page.url).host : "";
-  const remaining = session.expiresAt ? formatRemaining(session.expiresAt) : "Running";
   return (
     <p className="meta">
       <span className="meta-title" title={page?.title}>
         {blank ? "Blank page" : page.title || page.url}
       </span>
-      <span className="meta-facts">{host ? `${host} · ${remaining}` : remaining}</span>
+      <span className="meta-facts">
+        {host && <span className="meta-host">{host} · </span>}
+        {session.expiresAt ? formatRemaining(session.expiresAt) : "Running"}
+      </span>
     </p>
   );
 }
@@ -151,35 +153,31 @@ export function TopBar({
           <DevToolsLink key={session.id} path={sessionPath(session)} />
         </div>
       )}
-      <div className="lead">
-        <div className="place">
-          <nav className="crumbs" aria-label="Breadcrumb">
-            {narrow ? (
-              <button type="button" className="crumb-parent" onClick={onShowList}>
-                <ChevronLeftIcon />
-                Sessions
-              </button>
-            ) : (
-              <span className="crumb-parent">Sessions</span>
-            )}
-            {session && (
-              <>
-                <ChevronRightIcon className="crumb-sep" />
-                <span className="crumb-current" aria-current="page" title={session.id}>
-                  {shortId ? session.id.slice(0, 8) : session.id}
-                </span>
-                <CopyButton className="crumb-copy" value={session.id} label="Copy session ID" />
-              </>
-            )}
-          </nav>
-          {session && <Meta session={session} page={page} />}
-        </div>
-        <div className="top-bar-actions">
-          {session?.status === "live" && (
-            <ReleaseButton key={session.id} sessionId={session.id} onReleased={onReleased} />
-          )}
-          <NewSessionButton onStarted={onStarted} />
-        </div>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        {narrow ? (
+          <button type="button" className="crumb-parent" onClick={onShowList}>
+            <ChevronLeftIcon />
+            Sessions
+          </button>
+        ) : (
+          <span className="crumb-parent">Sessions</span>
+        )}
+        {session && (
+          <>
+            <ChevronRightIcon className="crumb-sep" />
+            <span className="crumb-current" aria-current="page" title={session.id}>
+              {shortId ? session.id.slice(0, 8) : session.id}
+            </span>
+            <CopyButton className="crumb-copy" value={session.id} label="Copy session ID" />
+          </>
+        )}
+      </nav>
+      {session && <Meta session={session} page={page} />}
+      <div className="top-bar-actions">
+        {session?.status === "live" && (
+          <ReleaseButton key={session.id} sessionId={session.id} onReleased={onReleased} />
+        )}
+        <NewSessionButton onStarted={onStarted} />
       </div>
     </header>
   );
