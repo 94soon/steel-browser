@@ -88,14 +88,6 @@ export function ChevronRightIcon(props: IconProps) {
   );
 }
 
-export function ChevronDownIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
-    </Icon>
-  );
-}
-
 export function RailIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -105,11 +97,27 @@ export function RailIcon(props: IconProps) {
   );
 }
 
-export function ConsoleIcon(props: IconProps) {
+export function ChevronLeftIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="2" />
-      <rect x="4.5" y="5" width="2.5" height="6" rx="0.75" fill="currentColor" stroke="none" />
+      <path d="m9.5 3.5-4.5 4.5 4.5 4.5" />
+    </Icon>
+  );
+}
+
+export function LogsIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M2.75 4h10.5M2.75 8h10.5M2.75 12h6.5" />
+    </Icon>
+  );
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 7.5v3M8 5.25h.01" />
     </Icon>
   );
 }

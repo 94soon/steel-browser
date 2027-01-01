@@ -1,27 +1,30 @@
 import type { ReactNode } from "react";
 import { apiUrl, sessionPath, type Session } from "../api";
-import { sessionPhase } from "../format";
-import { usePageId } from "../hooks";
+import { formatEndReason, formatRemaining, formatTime, sessionPhase } from "../format";
+import { usePageId, type OpenPage } from "../hooks";
 import { CopyButton } from "./copy-button";
 import {
-  ArrowUpRightIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
-  ConsoleIcon,
   DevToolsIcon,
-  RailIcon,
+  InfoIcon,
+  LogsIcon,
   ReplayIcon,
 } from "./icons";
 import { NewSessionButton } from "./new-session";
 import { ReleaseButton } from "./release-button";
+import type { Side } from "./side-panel";
 
 function ToggleButton({
   label,
   pressed,
+  alert,
   onClick,
   children,
 }: {
   label: string;
   pressed: boolean;
+  alert?: boolean;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -32,25 +35,11 @@ function ToggleButton({
       aria-label={label}
       aria-pressed={pressed}
       title={label}
+      data-alert={alert || undefined}
       onClick={onClick}
     >
       {children}
     </button>
-  );
-}
-
-function TabLink({ label, href, children }: { label: string; href: string; children: ReactNode }) {
-  return (
-    <a
-      className="bar-button"
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={label}
-      title={label}
-    >
-      {children}
-    </a>
   );
 }
 
@@ -61,96 +50,136 @@ function TabLink({ label, href, children }: { label: string; href: string; child
 function DevToolsLink({ path }: { path: string }) {
   const pageId = usePageId(path);
   const query = pageId ? `?pageId=${encodeURIComponent(pageId)}` : "";
+  const label = "Open DevTools in a new tab";
 
   return (
-    <TabLink
-      label="개발자 도구를 새 탭에서 열기"
+    <a
+      className="bar-button devtools-link"
       href={apiUrl(`${path}/v1/devtools/inspector.html${query}`)}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
     >
       <DevToolsIcon />
-    </TabLink>
+    </a>
+  );
+}
+
+/** What the session has open and how long it still runs, or how it ended. */
+function Meta({ session, page }: { session: Session; page: OpenPage | undefined }) {
+  const phase = sessionPhase(session);
+  if (phase === "starting") return <p className="meta">Starting…</p>;
+  if (phase === "ended") {
+    const ended = session.endedAt ? `Ended ${formatTime(session.endedAt).slice(0, 5)}` : "Ended";
+    return (
+      <p className="meta">
+        {ended} · {formatEndReason(session)}
+      </p>
+    );
+  }
+
+  const blank = !page || page.url === "about:blank";
+  const host = !blank && URL.canParse(page.url) ? new URL(page.url).host : "";
+  const remaining = session.expiresAt ? formatRemaining(session.expiresAt) : "Running";
+  return (
+    <p className="meta">
+      <span className="meta-title" title={page?.title}>
+        {blank ? "Blank page" : page.title || page.url}
+      </span>
+      <span className="meta-facts">{host ? `${host} · ${remaining}` : remaining}</span>
+    </p>
   );
 }
 
 export function TopBar({
   session,
-  railOpen,
-  onToggleRail,
-  consoleOpen,
-  onToggleConsole,
+  page,
+  narrow,
+  shortId,
+  side,
+  onSideChange,
+  hasErrors,
   replayOpen,
   onToggleReplay,
+  onShowList,
   onStarted,
   onReleased,
 }: {
   session: Session | undefined;
-  railOpen: boolean;
-  onToggleRail: () => void;
-  consoleOpen: boolean;
-  onToggleConsole: () => void;
+  page: OpenPage | undefined;
+  narrow: boolean;
+  shortId: boolean;
+  side: Side;
+  onSideChange: (side: Side) => void;
+  hasErrors: boolean;
   replayOpen: boolean;
   onToggleReplay: () => void;
+  onShowList: () => void;
   onStarted: (session: Session) => void;
   onReleased: () => void;
 }) {
   const live = session && sessionPhase(session) === "live";
+  const toggle = (value: Side) => onSideChange(side === value ? "none" : value);
 
   return (
     <header className="top-bar">
-      {!railOpen && (
-        <button
-          type="button"
-          className="bar-button"
-          aria-label="사이드바 펼치기"
-          aria-expanded={false}
-          title="사이드바 펼치기"
-          onClick={onToggleRail}
-        >
-          <RailIcon />
-        </button>
-      )}
       {live && (
-        <>
+        <div className="bar-icons">
           <ToggleButton
-            label={consoleOpen ? "로그 숨기기" : "로그 보기"}
-            pressed={consoleOpen}
-            onClick={onToggleConsole}
+            label={side === "logs" ? "Hide logs" : "Show logs"}
+            pressed={side === "logs"}
+            alert={hasErrors && side !== "logs"}
+            onClick={() => toggle("logs")}
           >
-            <ConsoleIcon />
+            <LogsIcon />
           </ToggleButton>
           <ToggleButton
-            label={replayOpen ? "실시간 화면 보기" : "다시 보기"}
+            label={side === "details" ? "Hide details" : "Show details"}
+            pressed={side === "details"}
+            onClick={() => toggle("details")}
+          >
+            <InfoIcon />
+          </ToggleButton>
+          <ToggleButton
+            label={replayOpen ? "Show live view" : "Show replay"}
             pressed={replayOpen}
             onClick={onToggleReplay}
           >
             <ReplayIcon />
           </ToggleButton>
           <DevToolsLink key={session.id} path={sessionPath(session)} />
-          <TabLink
-            label="실시간 화면을 새 탭에서 열기"
-            href={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)}
-          >
-            <ArrowUpRightIcon />
-          </TabLink>
-        </>
+        </div>
       )}
-      <nav className="crumbs" aria-label="현재 위치">
-        <span className="crumb-parent">세션</span>
-        {session && (
-          <>
-            <ChevronRightIcon className="crumb-sep" />
-            <span className="crumb-current" aria-current="page" title={session.id}>
-              {session.id}
-            </span>
-            <CopyButton className="crumb-copy" value={session.id} label="세션 ID 복사" />
-          </>
-        )}
-      </nav>
-      <div className="top-bar-actions">
-        {session?.status === "live" && (
-          <ReleaseButton key={session.id} sessionId={session.id} onReleased={onReleased} />
-        )}
-        <NewSessionButton onStarted={onStarted} />
+      <div className="lead">
+        <div className="place">
+          <nav className="crumbs" aria-label="Breadcrumb">
+            {narrow ? (
+              <button type="button" className="crumb-parent" onClick={onShowList}>
+                <ChevronLeftIcon />
+                Sessions
+              </button>
+            ) : (
+              <span className="crumb-parent">Sessions</span>
+            )}
+            {session && (
+              <>
+                <ChevronRightIcon className="crumb-sep" />
+                <span className="crumb-current" aria-current="page" title={session.id}>
+                  {shortId ? session.id.slice(0, 8) : session.id}
+                </span>
+                <CopyButton className="crumb-copy" value={session.id} label="Copy session ID" />
+              </>
+            )}
+          </nav>
+          {session && <Meta session={session} page={page} />}
+        </div>
+        <div className="top-bar-actions">
+          {session?.status === "live" && (
+            <ReleaseButton key={session.id} sessionId={session.id} onReleased={onReleased} />
+          )}
+          <NewSessionButton onStarted={onStarted} />
+        </div>
       </div>
     </header>
   );

@@ -1,6 +1,6 @@
 # Dashboard
 
-The dashboard for browser sessions. It lists the sessions, starts and ends them, and shows the live browser, logs, replay and details of the selected one. The text is in Korean.
+The dashboard for browser sessions. It lists the sessions, starts and ends them, and shows the live browser, logs, replay and details of the selected one. The text is in English. Titles of open pages are shown as they are.
 
 The same code runs in two places:
 

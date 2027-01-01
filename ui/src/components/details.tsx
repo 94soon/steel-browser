@@ -5,7 +5,6 @@ import {
   formatDuration,
   formatEndReason,
   formatProxy,
-  formatRemaining,
   sessionPhase,
 } from "../format";
 import { CopyButton } from "./copy-button";
@@ -16,60 +15,61 @@ type Detail = {
   copy?: boolean;
 };
 
-function detailsFor(session: Session): Detail[] {
-  const details: Detail[] = [{ label: "ID", value: session.id, copy: true }];
-
+function detailsFor(session: Session): Detail[][] {
   const ended = sessionPhase(session) === "ended";
+
+  const address: Detail[] = [{ label: "ID", value: session.id, copy: true }];
   if (session.websocketUrl && !ended) {
-    details.push({ label: "CDP 주소", value: session.websocketUrl, copy: true });
+    address.push({ label: "WebSocket URL", value: session.websocketUrl, copy: true });
   }
 
-  details.push(
-    { label: "시작", value: formatDate(session.createdAt) },
-    { label: "사용 시간", value: formatDuration(session.duration) },
-  );
+  const time: Detail[] = [
+    { label: "Started", value: formatDate(session.createdAt) },
+    { label: "Duration", value: formatDuration(session.duration) },
+  ];
   if (ended) {
-    details.push({ label: "종료 이유", value: formatEndReason(session) });
+    if (session.endedAt) time.push({ label: "Ended", value: formatDate(session.endedAt) });
+    time.push({ label: "End reason", value: formatEndReason(session) });
   } else {
-    details.push({
-      label: "자동 종료",
-      value: session.expiresAt ? formatRemaining(session.expiresAt) : "없음",
+    time.push({
+      label: "Timeout",
+      value: session.expiresAt ? formatDuration(session.timeout) : "None",
     });
   }
-  details.push(
+
+  const browser: Detail[] = [
     {
-      label: "화면 크기",
+      label: "Viewport",
       value: session.dimensions
         ? `${session.dimensions.width} × ${session.dimensions.height}`
-        : "기본값",
+        : "Default",
     },
-    { label: "User agent", value: session.userAgent || "기본값", copy: !!session.userAgent },
-    { label: "프록시", value: session.proxy ? formatProxy(session.proxy) : "없음" },
-  );
-
+    { label: "User agent", value: session.userAgent || "Default", copy: !!session.userAgent },
+    { label: "Proxy", value: session.proxy ? formatProxy(session.proxy) : "None" },
+  ];
   if (session.proxy) {
     const sent = formatBytes(session.proxyTxBytes ?? 0);
     const received = formatBytes(session.proxyRxBytes ?? 0);
-    details.push({ label: "프록시 사용량", value: `보냄 ${sent}, 받음 ${received}` });
+    browser.push({ label: "Proxy traffic", value: `${sent} sent, ${received} received` });
   }
-  if (session.isSelenium) details.push({ label: "Selenium", value: "사용" });
+  browser.push({ label: "Selenium", value: session.isSelenium ? "On" : "Off" });
 
-  return details;
+  return [address, time, browser];
 }
 
 export function Details({ session }: { session: Session }) {
-  return (
-    <dl className="details-grid">
-      {detailsFor(session).map(({ label, value, copy }) => (
-        <div key={label} className="detail-card">
+  return detailsFor(session).map((group) => (
+    <dl key={group[0]?.label} className="facts">
+      {group.map(({ label, value, copy }) => (
+        <div key={label} className="fact">
           <dt>{label}</dt>
           <dd>
             {copy ? (
-              <CopyButton className="detail-copy" value={value} label={`${label} 복사`}>
-                <span className="detail-value">{value}</span>
+              <CopyButton className="fact-copy" value={value} label={`Copy ${label}`}>
+                <span className="fact-value">{value}</span>
               </CopyButton>
             ) : (
-              <span className="detail-value" title={value}>
+              <span className="fact-value" title={value}>
                 {value}
               </span>
             )}
@@ -77,5 +77,5 @@ export function Details({ session }: { session: Session }) {
         </div>
       ))}
     </dl>
-  );
+  ));
 }

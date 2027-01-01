@@ -31,12 +31,12 @@ export function ReleaseButton({
     <>
       <button
         type="button"
-        className="pill-button"
-        data-variant="danger"
+        className="button"
+        data-variant="quiet-danger"
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
-        세션 종료
+        Release<span className="word"> session</span>
       </button>
       <dialog
         ref={dialog}
@@ -48,10 +48,10 @@ export function ReleaseButton({
       >
         <div className="dialog-head">
           <h2 id="release-title" className="dialog-title">
-            세션을 종료할까요?
+            Release session
           </h2>
           <p id="release-description" className="dialog-description">
-            브라우저를 닫고 로그인 상태, 로그, 다시 보기를 모두 지워요. 되돌릴 수 없어요.
+            This closes the browser and deletes its sign-ins, logs and replay. This can't be undone.
           </p>
           {error && (
             <p className="dialog-error" role="alert">
@@ -66,7 +66,7 @@ export function ReleaseButton({
             disabled={pending}
             onClick={() => dialog.current?.close()}
           >
-            취소
+            Cancel
           </button>
           <button
             type="button"
@@ -75,7 +75,7 @@ export function ReleaseButton({
             disabled={pending}
             onClick={() => void release()}
           >
-            {pending ? "종료하는 중…" : "종료"}
+            {pending ? "Releasing…" : "Release session"}
           </button>
         </div>
       </dialog>

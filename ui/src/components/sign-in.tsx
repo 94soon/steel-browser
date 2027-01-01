@@ -22,9 +22,9 @@ export function SignIn({ wrong, onSubmit }: { wrong: boolean; onSubmit: () => vo
     <main className="sign-in">
       <form className="sign-in-form" onSubmit={submit}>
         <WindowIcon className="sign-in-mark" />
-        <h1 className="dialog-title">브라우저 세션</h1>
+        <h1 className="dialog-title">Browser sessions</h1>
         <label className="field">
-          <span>비밀 키</span>
+          <span>API key</span>
           <input
             className="input"
             name="key"
@@ -35,16 +35,16 @@ export function SignIn({ wrong, onSubmit }: { wrong: boolean; onSubmit: () => vo
             required
           />
           <span id="key-hint" className="field-hint">
-            서버의 .env 파일에 있는 API_KEY예요. 이 탭을 닫으면 지워져요.
+            The API_KEY value in the server's .env file. It is cleared when you close this tab.
           </span>
         </label>
         {(wrong || invalid) && (
           <p className="dialog-error" role="alert">
-            비밀 키가 맞지 않아요.
+            That key was not accepted.
           </p>
         )}
         <button type="submit" className="button" data-variant="primary">
-          열기
+          Continue
         </button>
       </form>
     </main>

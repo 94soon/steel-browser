@@ -2,36 +2,50 @@ import { useEffect, useState } from "react";
 import { hasApiKey, setApiKey, type Session } from "./api";
 import { Details } from "./components/details";
 import { Notice } from "./components/notice";
-import { Rail, type ApiStatus } from "./components/rail";
-import { SessionConsole } from "./components/session-console";
+import { Rail, RailStub, type ApiStatus } from "./components/rail";
+import { SidePanel, SIDES, type Side } from "./components/side-panel";
 import { SignIn } from "./components/sign-in";
 import { Stage } from "./components/stage";
 import { TopBar } from "./components/top-bar";
 import { sessionPhase } from "./format";
-import { useSelectedSession, useSessions, useShortcutKeys, useStoredToggle } from "./hooks";
+import {
+  useMediaQuery,
+  useOpenPages,
+  useSelectedSession,
+  useSessions,
+  useShortcutKeys,
+  useStored,
+  type OpenPage,
+} from "./hooks";
 
+// The same widths as in app.css.
 const NARROW = "(max-width: 900px)";
+const ROOM_FOR_RAIL = "(min-width: 1100px)";
 
 function SessionView({
   session,
-  consoleOpen,
+  page,
+  side,
   replayOpen,
+  onErrorsChange,
 }: {
   session: Session;
-  consoleOpen: boolean;
+  page: OpenPage | undefined;
+  side: Side;
   replayOpen: boolean;
+  onErrorsChange: (hasErrors: boolean) => void;
 }) {
   switch (sessionPhase(session)) {
     case "starting":
-      return <Notice title="브라우저를 시작하는 중" busy />;
+      return <Notice title="Starting the browser" busy />;
     case "ended":
       return (
         <div className="ended">
-          <Notice title="끝난 세션이에요">
-            로그와 다시 보기는 세션이 끝나면 함께 지워져요.
+          <Notice title="Session ended">
+            Logs and replay are deleted when a session ends.
             {session.error && <code className="ended-error">{session.error}</code>}
           </Notice>
-          <div className="stage-details">
+          <div className="ended-details">
             <Details session={session} />
           </div>
         </div>
@@ -39,7 +53,12 @@ function SessionView({
     case "live":
       return (
         <div className="workspace">
-          <SessionConsole session={session} hidden={!consoleOpen} />
+          <SidePanel
+            session={session}
+            side={side}
+            origin={page && URL.canParse(page.url) ? new URL(page.url).origin : undefined}
+            onErrorsChange={onErrorsChange}
+          />
           <Stage session={session} replayOpen={replayOpen} />
         </div>
       );
@@ -49,13 +68,25 @@ function SessionView({
 export function App() {
   const { list, signIn, offline, refresh } = useSessions();
   const [selectedId, select] = useSelectedSession();
-  const [railOpen, toggleRail] = useStoredToggle(
-    "steel-browser:rail",
-    !window.matchMedia(NARROW).matches,
+  const narrow = useMediaQuery(NARROW);
+  const roomy = useMediaQuery(ROOM_FOR_RAIL);
+  const [rail, setRail] = useStored(
+    "steel-browser:sidebar",
+    ["open", "closed"],
+    roomy ? "open" : "closed",
   );
-  const [consoleOpen, toggleConsole] = useStoredToggle("steel-browser:console", true);
+  // On a phone the list covers the page, so it opens only when asked for.
+  const [listOpen, setListOpen] = useState(false);
+  const [side, setSide] = useStored<Side>("steel-browser:side", SIDES, "logs");
+  const [hasErrors, setHasErrors] = useState(false);
   const [replayOpen, setReplayOpen] = useState(false);
   useShortcutKeys();
+
+  const pages = useOpenPages(
+    list?.sessions
+      .filter((session) => sessionPhase(session) === "live")
+      .map((session) => session.id) ?? [],
+  );
 
   // Picks one session and stays on it, so that a session an AI starts doesn't take over the view.
   const selected = list?.sessions.find((session) => session.id === selectedId);
@@ -77,21 +108,27 @@ export function App() {
     ? "online"
     : "connecting";
 
+  const railOpen = narrow ? listOpen : rail === "open";
+  const live = selected && sessionPhase(selected) === "live";
+  const page = selected && pages[selected.id];
+
   const show = (id: string) => {
     select(id);
     setReplayOpen(false);
-    if (railOpen && window.matchMedia(NARROW).matches) toggleRail();
+    setListOpen(false);
   };
 
   return (
-    <div className="shell" data-rail={railOpen ? "open" : "closed"}>
-      {railOpen && (
+    <div className="shell">
+      {railOpen ? (
         <Rail
           status={status}
           list={list}
+          pages={pages}
+          narrow={narrow}
           selectedId={selected?.id}
           onSelect={show}
-          onCollapse={toggleRail}
+          onCollapse={() => (narrow ? setListOpen(false) : setRail("closed"))}
           onSignOut={
             hasApiKey()
               ? () => {
@@ -101,17 +138,22 @@ export function App() {
               : undefined
           }
         />
+      ) : (
+        !narrow && <RailStub onExpand={() => setRail("open")} />
       )}
       <div className="body">
-        <main className="panel">
+        <main className="panel" data-side={live ? side : undefined}>
           <TopBar
             session={selected}
-            railOpen={railOpen}
-            onToggleRail={toggleRail}
-            consoleOpen={consoleOpen}
-            onToggleConsole={toggleConsole}
+            page={page}
+            narrow={narrow}
+            shortId={!roomy}
+            side={side}
+            onSideChange={setSide}
+            hasErrors={hasErrors}
             replayOpen={replayOpen}
             onToggleReplay={() => setReplayOpen((open) => !open)}
+            onShowList={() => setListOpen(true)}
             onStarted={(session) => {
               show(session.id);
               refresh();
@@ -122,19 +164,19 @@ export function App() {
             <SessionView
               key={selected.id}
               session={selected}
-              consoleOpen={consoleOpen}
+              page={page}
+              side={side}
               replayOpen={replayOpen}
+              onErrorsChange={setHasErrors}
             />
           ) : status === "offline" ? (
-            <Notice title="서버에 연결할 수 없어요">
-              서버가 켜져 있는지 확인하세요. 다시 연결되면 화면이 저절로 돌아와요.
+            <Notice title="Can't reach the server">
+              Check that it is running. This page comes back by itself.
             </Notice>
           ) : list ? (
-            <Notice title="실행 중인 브라우저가 없어요">
-              새 세션을 누르거나, 연결된 AI에게 브라우저를 열어 달라고 하세요.
-            </Notice>
+            <Notice title="No session">Start one, or ask your AI to open a browser.</Notice>
           ) : (
-            <Notice title="연결하는 중" busy />
+            <Notice title="Connecting" busy />
           )}
         </main>
       </div>

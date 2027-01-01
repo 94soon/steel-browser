@@ -1,7 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { apiUrl, sessionPath, type Session } from "../api";
 import { useColorScheme } from "../hooks";
-import { Details } from "./details";
 import { Notice } from "./notice";
 
 const Replay = lazy(() => import("./replay").then((module) => ({ default: module.Replay })));
@@ -12,7 +11,7 @@ type BridgeMessage = {
   text?: string;
 };
 
-function LiveFrame({ url }: { url: string }) {
+function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const theme = useColorScheme();
@@ -21,6 +20,7 @@ function LiveFrame({ url }: { url: string }) {
     const target = new URL(url);
     target.searchParams.set("theme", theme);
     target.searchParams.set("clipboardBridge", "true");
+    target.searchParams.set("flush", "true");
     return target;
   }, [url, theme]);
 
@@ -84,11 +84,17 @@ function LiveFrame({ url }: { url: string }) {
   }, [src]);
 
   return (
-    <div ref={container} className="player" tabIndex={0}>
+    <div
+      ref={container}
+      className="player"
+      data-view="live"
+      style={{ "--ratio": ratio } as CSSProperties}
+      tabIndex={0}
+    >
       <iframe
         ref={frame}
         src={src.toString()}
-        title="실시간 화면"
+        title="Live view"
         className="live-frame"
         // Never allow-same-origin: it would let a page from the browser container read the key.
         sandbox="allow-scripts allow-forms"
@@ -98,13 +104,15 @@ function LiveFrame({ url }: { url: string }) {
 }
 
 export function Stage({ session, replayOpen }: { session: Session; replayOpen: boolean }) {
+  const { width, height } = session.dimensions ?? { width: 1920, height: 1080 };
+
   return (
-    <section className="stage" aria-label={replayOpen ? "다시 보기" : "실시간 화면"}>
+    <section className="stage" aria-label={replayOpen ? "Replay" : "Live view"}>
       {replayOpen ? (
         <Suspense
           fallback={
             <div className="player">
-              <Notice title="다시 보기를 불러오는 중" busy />
+              <Notice title="Loading replay" busy />
             </div>
           }
         >
@@ -112,16 +120,14 @@ export function Stage({ session, replayOpen }: { session: Session; replayOpen: b
         </Suspense>
       ) : session.isSelenium ? (
         <div className="player">
-          <Notice title="실시간 화면이 없어요">
-            Selenium 세션은 실시간 화면을 보여 주지 않아요.
-          </Notice>
+          <Notice title="No live view">Selenium sessions don't have a live view.</Notice>
         </div>
       ) : (
-        <LiveFrame url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)} />
+        <LiveFrame
+          url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)}
+          ratio={width / height}
+        />
       )}
-      <div className="stage-details">
-        <Details session={session} />
-      </div>
     </section>
   );
 }

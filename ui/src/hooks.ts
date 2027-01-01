@@ -89,32 +89,42 @@ export function useSelectedSession() {
   return [id, select] as const;
 }
 
-/** What a live session has open, to tell sessions apart in the list. */
-export function useOpenPage(sessionId: string, live: boolean, intervalMs = 5000) {
-  const [page, setPage] = useState<{ title: string; url: string } | null>(null);
+export type OpenPage = { title: string; url: string };
+
+/** What each live session has open, to tell sessions apart. */
+export function useOpenPages(liveIds: string[], intervalMs = 5000) {
+  const [pages, setPages] = useState<Record<string, OpenPage | undefined>>({});
+  const ids = liveIds.join(",");
 
   useEffect(() => {
-    if (!live) return;
     const controller = new AbortController();
-    let timer: number | undefined;
+    const timers = new Map<string, number>();
 
-    const poll = async () => {
+    const poll = async (id: string) => {
       if (document.visibilityState === "visible") {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
-        const details = await getLiveDetails(sessionId, signal).catch(() => null);
-        if (details && "pages" in details) setPage(details.pages.at(-1) ?? null);
+        const details = await getLiveDetails(id, signal).catch(() => null);
+        if (details && "pages" in details) {
+          const page = details.pages.at(-1);
+          setPages((current) => ({ ...current, [id]: page }));
+        }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(poll, intervalMs);
+      if (!controller.signal.aborted) {
+        timers.set(
+          id,
+          window.setTimeout(() => void poll(id), intervalMs),
+        );
+      }
     };
 
-    void poll();
+    for (const id of ids.split(",").filter(Boolean)) void poll(id);
     return () => {
       controller.abort();
-      window.clearTimeout(timer);
+      for (const timer of timers.values()) window.clearTimeout(timer);
     };
-  }, [sessionId, live, intervalMs]);
+  }, [ids, intervalMs]);
 
-  return page;
+  return pages;
 }
 
 export function useSocket(path: string, onMessage: (data: unknown) => void) {
@@ -203,11 +213,12 @@ export function usePageId(path: string) {
   return pageId;
 }
 
-export function useStoredToggle(key: string, initial: boolean) {
-  const [value, setValue] = useState(() => {
+/** A choice that this browser remembers. */
+export function useStored<T extends string>(key: string, choices: readonly T[], initial: T) {
+  const [value, setValue] = useState<T>(() => {
     try {
       const stored = window.localStorage.getItem(key);
-      return stored === null ? initial : stored === "1";
+      return choices.find((choice) => choice === stored) ?? initial;
     } catch {
       return initial;
     }
@@ -215,14 +226,13 @@ export function useStoredToggle(key: string, initial: boolean) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(key, value ? "1" : "0");
+      window.localStorage.setItem(key, value);
     } catch {
       return;
     }
   }, [key, value]);
 
-  const toggle = useCallback(() => setValue((current) => !current), []);
-  return [value, toggle] as const;
+  return [value, setValue] as const;
 }
 
 export function useShortcutKeys() {
@@ -248,18 +258,20 @@ export function useShortcutKeys() {
   }, []);
 }
 
-const darkScheme = "(prefers-color-scheme: dark)";
-
-function subscribeToScheme(onChange: () => void) {
-  const query = window.matchMedia(darkScheme);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+export function useMediaQuery(media: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const query = window.matchMedia(media);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    [media],
+  );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(media).matches);
 }
 
 export function useColorScheme(): "dark" | "light" {
-  return useSyncExternalStore(subscribeToScheme, () =>
-    window.matchMedia(darkScheme).matches ? "dark" : "light",
-  );
+  return useMediaQuery("(prefers-color-scheme: dark)") ? "dark" : "light";
 }
 
 async function writeClipboard(text: string) {

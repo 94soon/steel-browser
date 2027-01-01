@@ -141,7 +141,12 @@ export function formatTime(timestamp?: string): string {
 
 export function formatDate(timestamp: string): string {
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString("en-US");
+}
+
+/** Leaves out the site that is open now, so that the part that differs fits in a narrow row. */
+export function shortenUrls(message: string, origin: string | undefined): string {
+  return origin ? message.replaceAll(`${origin}/`, "/") : message;
 }
 
 export type SessionPhase = "starting" | "live" | "ended";
@@ -155,39 +160,38 @@ export function sessionPhase(session: Session): SessionPhase {
 
 export function formatRemaining(expiresAt: string): string {
   const minutes = Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 60_000));
-  if (minutes < 60) return `${minutes}분 남음`;
+  if (minutes < 60) return `${minutes} min left`;
   const rest = minutes % 60;
-  return `${Math.floor(minutes / 60)}시간${rest > 0 ? ` ${rest}분` : ""} 남음`;
+  return `${Math.floor(minutes / 60)} hr${rest > 0 ? ` ${rest} min` : ""} left`;
 }
 
 const endReasons: Record<string, string> = {
-  released: "요청으로 종료",
-  timeout: "시간이 다 됨",
-  manager_shutdown: "관리 서버가 종료됨",
-  start_failed: "시작하지 못함",
-  browser_exited: "브라우저가 닫히거나 멈춤",
-  unresponsive: "브라우저가 응답하지 않음",
+  released: "Released",
+  timeout: "Timed out",
+  manager_shutdown: "Server shut down",
+  start_failed: "Failed to start",
+  browser_exited: "Browser closed or crashed",
+  unresponsive: "Browser stopped responding",
 };
 
 export function formatEndReason(session: Session): string {
-  return endReasons[session.endReason ?? ""] ?? "종료됨";
+  return endReasons[session.endReason ?? ""] ?? "Ended";
 }
 
 const errorMessages: Record<string, string> = {
-  session_limit_reached:
-    "동시에 띄울 수 있는 세션이 모두 사용 중이에요. 하나를 종료한 뒤 다시 시도하세요.",
-  start_failed: "브라우저가 시작되지 않았어요. 다시 시도해 보세요.",
-  session_ended: "시작하는 동안 세션이 종료됐어요.",
-  shutting_down: "관리 서버가 종료되는 중이에요.",
+  session_limit_reached: "All sessions are in use. Release one and try again.",
+  start_failed: "The browser didn't start. Try again.",
+  session_ended: "The session ended while it was starting.",
+  shutting_down: "The server is shutting down.",
 };
 
 export function formatError(error: unknown): string {
   if (error instanceof ApiError) {
     return error.status === 401
-      ? "비밀 키를 다시 입력해야 해요."
+      ? "Enter your API key again."
       : errorMessages[error.code ?? ""] ?? error.message;
   }
-  return "서버에 연결할 수 없어요. 잠시 뒤 다시 시도하세요.";
+  return "Can't reach the server. Try again in a moment.";
 }
 
 export function formatDuration(ms: number): string {

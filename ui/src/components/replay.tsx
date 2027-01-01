@@ -1,7 +1,7 @@
 import { unpack } from "@rrweb/packer/unpack";
 import { EventType, Replayer } from "rrweb";
 import "rrweb/dist/style.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { getRecording, type RecordedEvent } from "../api";
 import { formatDuration } from "../format";
 import { PauseIcon, PlayIcon } from "./icons";
@@ -180,25 +180,32 @@ function Player({
     setTime(offset);
   };
 
-  const playLabel = playing ? "멈춤" : "재생";
+  const playLabel = playing ? "Pause" : "Play";
 
   return (
     <>
-      <div ref={viewport} className="replay-viewport">
+      <div
+        ref={viewport}
+        className="replay-viewport"
+        style={{ aspectRatio: size.height ? size.width / size.height : 16 / 9 }}
+      >
         <div
           ref={root}
           className="replay-root"
-          style={{
-            width: size.width,
-            height: size.height,
-            transform: `translate(-50%, -50%) scale(${scale})`,
-          }}
+          style={
+            {
+              width: size.width,
+              height: size.height,
+              transform: `scale(${scale})`,
+              "--line": `${1 / scale}px`,
+            } as CSSProperties
+          }
         />
       </div>
       <div className="replay-controls">
         <button
           type="button"
-          className="round-button"
+          className="tool"
           aria-label={playLabel}
           title={playLabel}
           onClick={toggle}
@@ -208,7 +215,7 @@ function Player({
         <input
           type="range"
           className="replay-scrubber"
-          aria-label="재생 위치"
+          aria-label="Playback position"
           min={0}
           max={total}
           step={SEEK_STEP_MS}
@@ -221,9 +228,9 @@ function Player({
         {truncated && (
           <span
             className="replay-note"
-            title="기록이 한도를 넘어 그 뒤의 내용은 저장되지 않았어요."
+            title="The recording reached its size limit. Nothing after that was saved."
           >
-            기록 한도에 도달함
+            Recording limit reached
           </span>
         )}
       </div>
@@ -239,7 +246,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "loading") {
     return (
       <div className="player">
-        <Notice title="기록을 불러오는 중" busy />
+        <Notice title="Loading replay" busy />
       </div>
     );
   }
@@ -247,7 +254,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "unavailable") {
     return (
       <div className="player">
-        <Notice title="다시 보기가 없어요">이 세션에는 기록이 없어요.</Notice>
+        <Notice title="No replay">This session has no recording.</Notice>
       </div>
     );
   }
@@ -255,7 +262,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (!tab || tab.events.length < 2) {
     return (
       <div className="player">
-        <Notice title="아직 기록된 내용이 없어요">페이지가 열리면 여기에 나타나요.</Notice>
+        <Notice title="Nothing recorded yet">It appears here once a page opens.</Notice>
       </div>
     );
   }
@@ -265,12 +272,12 @@ export function Replay({ sessionId }: { sessionId: string }) {
       {tabs.length > 1 && (
         <div className="replay-tabs">
           <Segmented
-            label="기록된 탭"
+            label="Recorded tabs"
             value={tab.id}
             onChange={setSelected}
             options={tabs.map(({ id, href }, index) => ({
               value: id,
-              label: <span title={href}>탭 {index + 1}</span>,
+              label: <span title={href}>Tab {index + 1}</span>,
             }))}
           />
         </div>
