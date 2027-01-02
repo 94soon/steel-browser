@@ -13,7 +13,8 @@ import { ApiError } from "../errors.js";
 import { REQUEST_ID_HEADER } from "../request-log.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
-import { shuttingDown, type SessionManager } from "../sessions.js";
+import { shuttingDown } from "../session-errors.js";
+import type { SessionManager } from "../sessions.js";
 import {
   describeExecution,
   MAX_TEXT,
@@ -272,7 +273,7 @@ export class BrowserTools {
         const { session, controlKey } = await sessions.createForAi(principal, options, by);
         const head =
           `browser_key: ${controlKey}\n` +
-          `${sessions.describeIdle()} In any case it closes at ${new Date(
+          `${sessions.times.describeIdle()} In any case it closes at ${new Date(
             session.expiresAt,
           ).toISOString()} unless the user adds time in the dashboard.\n` +
           `If the user can't see the live view here, it is also at ${dashboardUrl} on the computer that runs the server.`;
@@ -685,7 +686,7 @@ export class BrowserTools {
     const { sessions } = this.options;
     const session = sessions.findByKey(principal, key);
     if (session?.status !== "live") return [];
-    const { remaining, closesBecause } = sessions.timeLeft(session);
+    const { remaining, closesBecause } = sessions.times.timeLeft(session);
     // The AI has just used it, so closing for no use is not a concern.
     if (closesBecause === "idle" || remaining >= ENDS_SOON_MS) return [];
     const minutes = Math.floor(remaining / 60_000);

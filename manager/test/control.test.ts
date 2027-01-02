@@ -72,13 +72,13 @@ describe("a browser that the person took over", () => {
     const now = Date.now();
     session.expiresAt = now + 2 * MINUTE;
     await servers.api("POST", `${id}/take`);
-    expect(servers.sessions.timeLeft(session).remaining).toBeGreaterThan(29 * MINUTE);
+    expect(servers.sessions.times.timeLeft(session).remaining).toBeGreaterThan(29 * MINUTE);
 
     await servers.api("POST", `${id}/hand-back`);
     Object.assign(session, { expiresAt: now + MINUTE, keepUntil: undefined });
     session.maxExpiresAt = now + 5 * MINUTE;
     await servers.api("POST", `${id}/take`);
-    expect(servers.sessions.timeLeft(session).remaining).toBeLessThanOrEqual(5 * MINUTE);
+    expect(servers.sessions.times.timeLeft(session).remaining).toBeLessThanOrEqual(5 * MINUTE);
   });
 
   it("stays the person's when the server starts again", async () => {

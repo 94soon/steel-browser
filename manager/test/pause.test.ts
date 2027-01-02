@@ -262,14 +262,14 @@ describe("a browser that a person paused", () => {
     const { id, browser } = await open();
     await servers.api("POST", `${id}/pause`);
     browser.chrome = 2;
-    const sessions = servers.sessions as any;
-    const waits = sessions.answers;
+    const { pauses } = servers.sessions as any;
+    const waits = pauses.answers;
     // Without the 30 seconds that it would wait for Chrome
-    sessions.answers = async () => {
+    pauses.answers = async () => {
       throw new Error("Chrome did not answer");
     };
     await servers.api("POST", `${id}/resume`);
-    sessions.answers = waits;
+    pauses.answers = waits;
     expect(await state(id)).toMatchObject({ status: "failed", endReason: "unresponsive" });
   });
 });
