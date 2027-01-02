@@ -1,5 +1,6 @@
 import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { deflateSync } from "node:zlib";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { pdf, SEIKYUSHO } from "./fixtures.js";
@@ -61,6 +62,19 @@ describe("readPdf", () => {
     await truncate(path, 51 * 1024 * 1024);
     const reading = readPdf({ path, page: 1, maxChars: 1000 }, new AbortController().signal);
     await expect(reading).rejects.toMatchObject({ problem: "too_large" });
+  });
+
+  test("stops a small file that unpacks to more memory than allowed", async () => {
+    await writeFile(path, pdf([deflateSync(Buffer.alloc(300 * 1024 * 1024, " "), { level: 1 })]));
+    const request = { path, page: 1, maxChars: 1000 };
+    const reading = readPdf(request, new AbortController().signal, 128);
+    await expect(reading).rejects.toMatchObject({ problem: "too_large" });
+  });
+
+  test("returns the pages before a damaged one", async () => {
+    const { text, lastPage } = await read(pdf([["One"], null]));
+    expect(text).toMatch(/^\[Page 1\]\nOne\n\n\[Page 2\]\n\(This page is damaged/);
+    expect(lastPage).toBe(2);
   });
 
   test("stops when it is aborted", async () => {

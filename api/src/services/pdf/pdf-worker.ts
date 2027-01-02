@@ -2,7 +2,11 @@ import { readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import { getDocument, VerbosityLevel } from "pdfjs-dist/legacy/build/pdf.mjs";
+import {
+  getDocument,
+  VerbosityLevel,
+  type PDFDocumentProxy,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
 // Node runs this file as it is in the tests, so it may import only types from other files.
 import type { PdfAnswer, PdfProblem, PdfRequest } from "./read-pdf.js";
 
@@ -15,9 +19,24 @@ const CHARACTER_MAPS = join(PDFJS, "cmaps", "/");
 
 const STANDARD_FONTS = join(PDFJS, "standard_fonts", "/");
 
+const DAMAGED = "(This page is damaged and can't be read.)";
+
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
+const UNREADABLE = new Set(["InvalidPDFException", "FormatError", "UnknownErrorException"]);
+
 const problem = (name: PdfProblem, message: string): PdfAnswer => ({ problem: name, message });
+
+async function textOf(document: PDFDocumentProxy, number: number): Promise<string> {
+  const page = await document.getPage(number);
+  const { items } = await page.getTextContent();
+  page.cleanup();
+  return items
+    .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
+    .join("")
+    .replace(CONTROL_CHARACTERS, "")
+    .trim();
+}
 
 async function read({ path, page: firstPage, maxChars }: PdfRequest): Promise<PdfAnswer> {
   if ((await stat(path)).size > MAX_BYTES) {
@@ -39,15 +58,9 @@ async function read({ path, page: firstPage, maxChars }: PdfRequest): Promise<Pd
   let hasText = false;
   let lastPage = firstPage;
   for (let number = firstPage; number <= pages; number++) {
-    const page = await document.getPage(number);
-    const { items } = await page.getTextContent();
-    page.cleanup();
-    const body = items
-      .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
-      .join("")
-      .replace(CONTROL_CHARACTERS, "")
-      .trim();
-    const section = `${text ? "\n\n" : ""}[Page ${number}]\n${body}`;
+    // One damaged page doesn't take the others with it.
+    const body = await textOf(document, number).catch(() => null);
+    const section = `${text ? "\n\n" : ""}[Page ${number}]\n${body ?? DAMAGED}`;
     if (number > firstPage && text.length + section.length > maxChars) {
       break;
     }
@@ -63,7 +76,7 @@ function explain(error: unknown): PdfAnswer {
   if (name === "PasswordException") {
     return problem("password", "The PDF is locked with a password.");
   }
-  if (name === "InvalidPDFException" || name === "FormatError") {
+  if (UNREADABLE.has(name)) {
     return problem("invalid", "The file is not a PDF, or it is damaged.");
   }
   throw error;

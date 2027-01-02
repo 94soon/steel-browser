@@ -139,6 +139,7 @@ const RESULT_FIELDS = {
   pdf: { format: z.literal("pdf").optional(), data: z.string().optional() },
   read_pdf: {
     download: z.string().optional().describe("The id of the download that was read."),
+    file: z.string().optional().describe("The name the site gave it."),
     value: z
       .string()
       .optional()

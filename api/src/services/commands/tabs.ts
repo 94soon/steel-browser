@@ -709,7 +709,7 @@ export class TabRegistry {
     stopped: () => boolean,
   ): Promise<string[]> {
     const until = Date.now() + waitMs;
-    while (this.expecting() && Date.now() < until && !stopped()) {
+    while (this.opening(ARRIVAL_MS) && Date.now() < until && !stopped()) {
       await new Promise((resolve) => setTimeout(resolve, ARRIVAL_POLL_MS));
     }
     return this.list()
@@ -717,14 +717,10 @@ export class TabRegistry {
       .map((tab) => tab.id);
   }
 
-  private expecting(): boolean {
+  /** Whether a new tab is still waiting for an answer, so that it may yet become a download. */
+  opening(maxAgeMs: number): boolean {
     const now = Date.now();
-    for (const [targetId, since] of this.arriving) {
-      if (now - since > ARRIVAL_MS) {
-        this.arriving.delete(targetId);
-      }
-    }
-    return this.arriving.size > 0;
+    return [...this.arriving.values()].some((since) => now - since <= maxAgeMs);
   }
 
   resolve(id?: string): Tab {

@@ -437,7 +437,8 @@ describe("tools", () => {
           ok: true,
           effect: "none",
           value: "[Page 4]\nTotal",
-          ...{ pages: 9, firstPage: 4, lastPage: 4, hasText: true },
+          ...{ download: "f-2", file: "bill.pdf", pages: 9, firstPage: 4, lastPage: 4 },
+          hasText: true,
         },
       ],
     });
@@ -446,7 +447,7 @@ describe("tools", () => {
     expect(JSON.parse(browser.requests[0]!.body).commands).toEqual([
       { command: "read_pdf", file: "f-2", page: 4, maxChars: MAX_TEXT },
     ]);
-    expect(text).toContain("pdf_page 5");
+    expect(text).toContain('file "f-2", pdf_page 5');
     expect(text).toContain("[Page 4]\nTotal");
 
     // A browser from before an update answers that it doesn't know the command.
@@ -539,10 +540,27 @@ describe("describing a page", () => {
     expect(facts).not.toContain("NAME");
     expect(page).toContain("NAME.pdf");
 
-    const scan = { value: "[Page 1]\n", pages: 1, firstPage: 1, lastPage: 1, hasText: false };
+    const scan = {
+      download: "f-1",
+      file: "NAME.pdf",
+      value: "[Page 1]\n",
+      pages: 1,
+      firstPage: 1,
+      lastPage: 1,
+      hasText: false,
+    };
     const [scanFacts] = describePdf(scan);
     expect(scanFacts).toContain("scans");
     expect(scanFacts).not.toContain("pdf_page");
+
+    // The rest of a long page comes before the next page.
+    const long = { ...scan, value: "a".repeat(MAX_TEXT + 1), pages: 2, hasText: true };
+    const [longFacts, longPage] = describePdf(long);
+    expect(longFacts).not.toContain("pdf_page 2");
+    expect(longPage).toContain(`file "f-1", pdf_page 1 and offset ${MAX_TEXT}`);
+
+    const error = { code: "pdf_unreadable", reason: "no_page", message: "It has 9 pages." };
+    expect(describePdf({ ok: false, error })[0]).not.toContain("No tool");
   });
 
   it("drops empty containers but no text", () => {

@@ -18,7 +18,7 @@ export async function readPdf(
   ctx: Context,
   command: Extract<Command, { command: "read_pdf" }>,
 ): Promise<CommandResult> {
-  const download = find(ctx, command.file);
+  const download = command.file ? find(ctx, command.file) : await newest(ctx);
   const path = await saved(ctx, download);
   const abort = new AbortController();
   try {
@@ -40,7 +40,14 @@ export async function readPdf(
           );
     }
     const { text, ...pages } = read;
-    return { ok: true, effect: "none", download: download.id, value: text, ...pages };
+    return {
+      ok: true,
+      effect: "none",
+      download: download.id,
+      file: download.file,
+      value: text,
+      ...pages,
+    };
   } catch (error) {
     throw error instanceof PdfError
       ? new CommandError("pdf_unreadable", error.message, error.problem)
@@ -50,13 +57,24 @@ export async function readPdf(
   }
 }
 
-function find(ctx: Context, id: string | undefined): Download {
-  const { downloads } = ctx.active;
-  const download = id ? downloads.get(id) : downloads.latest();
+function find(ctx: Context, id: string): Download {
+  const download = ctx.active.downloads.get(id);
+  if (!download) {
+    throw new CommandError("invalid_argument", `There is no download ${id}.`, "no_download");
+  }
+  return download;
+}
+
+/** A link that opens a new tab turns into a download only when the site answers. */
+async function newest(ctx: Context): Promise<Download> {
+  const { downloads, tabs } = ctx.active;
+  const opening = () => tabs.opening(ctx.limits.navigationTimeoutMs);
+  await sleep(ctx, ctx.limits.navigationTimeoutMs, () => !opening(), DOWNLOAD_POLL_MS);
+  const download = downloads.latest();
   if (!download) {
     throw new CommandError(
       "invalid_argument",
-      id ? `There is no download ${id}.` : "No PDF was opened yet. Navigate to one or click it.",
+      "No PDF was opened yet. Navigate to one or click it.",
       "no_download",
     );
   }

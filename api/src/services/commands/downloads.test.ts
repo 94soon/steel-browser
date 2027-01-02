@@ -21,7 +21,8 @@ interface Result {
 const LINKS = `<!doctype html><title>Links</title>
   <a href="/report">Get report</a>
   <a href="/bill.pdf">Bill</a>
-  <a href="/bill.pdf" target="_blank">Bill in a new tab</a>`;
+  <a href="/bill.pdf" target="_blank">Bill in a new tab</a>
+  <a href="/late.pdf" target="_blank">Late</a>`;
 
 describe("downloads", () => {
   let server: Server;
@@ -46,6 +47,9 @@ describe("downloads", () => {
         case "/papers/1706.03762":
           // Like arXiv, the address doesn't say that it is a PDF.
           return send("application/pdf", pdf([["Attention"]]));
+        case "/late.pdf":
+          setTimeout(() => send("application/pdf", pdf([["Late"]])), 1500);
+          return;
         case "/slow.pdf":
           response.writeHead(200, { "content-type": "application/pdf" }).write("%PDF-1.4\n");
           setTimeout(() => response.end(pdf([["Slow"]]).subarray(9)), 1000);
@@ -171,6 +175,11 @@ describe("downloads", () => {
   test("waits for a PDF that is still downloading", async () => {
     const [, text] = await run(open("/slow.pdf"), read());
     expect(text).toMatchObject({ ok: true, value: "[Page 1]\nSlow" });
+  });
+
+  test("waits for a new tab that the site has not answered yet", async () => {
+    const [, , , text] = await run(open("/bill.pdf"), open("/"), click("Late"), read());
+    expect(text).toMatchObject({ ok: true, file: "late.pdf", value: "[Page 1]\nLate" });
   });
 
   test("reads an earlier PDF by its id, but not one that a later file replaced", async () => {
