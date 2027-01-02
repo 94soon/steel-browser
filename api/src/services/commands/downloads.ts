@@ -76,6 +76,11 @@ export class Downloads {
     return [...this.items.values()].findLast((item) => !frameId || item.frameId === frameId);
   }
 
+  /** True while a file is arriving. */
+  running(): boolean {
+    return [...this.items.values()].some(({ state }) => !state);
+  }
+
   private readonly onStarted = (event: Protocol.Browser.DownloadWillBeginEvent) => {
     this.started++;
     const { promise, resolve } = Promise.withResolvers<void>();

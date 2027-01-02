@@ -14,6 +14,7 @@ import openAPIPlugin from "./plugins/schemas.js";
 import seleniumPlugin from "./plugins/selenium.js";
 import {
   actionsRoutes,
+  controlRoutes,
   cdpRoutes,
   filesRoutes,
   logsRoutes,
@@ -25,6 +26,7 @@ import { fileURLToPath } from "node:url";
 import ejs from "ejs";
 import type { CDPService } from "./services/cdp/cdp.service.js";
 import type { CommandEngine } from "./services/commands/engine.js";
+import { PersonControl } from "./services/human-control/person-control.js";
 import type { BrowserLauncherOptions } from "./types/browser.js";
 import { WebSocketHandler } from "./types/websocket.js";
 import { WebSocketRegistryService } from "./services/websocket-registry.service.js";
@@ -41,6 +43,7 @@ declare module "fastify" {
     sessionService: SessionService;
     webSocketRegistry: WebSocketRegistryService;
     commandEngine: CommandEngine | null;
+    personControl: PersonControl;
     recordingService: RecordingService | null;
     registerCDPLaunchHook: (hook: (config: BrowserLauncherOptions) => Promise<void> | void) => void;
     registerCDPShutdownHook: (
@@ -105,6 +108,11 @@ const steelBrowserPlugin: FastifyPluginAsync<SteelBrowserConfig> = async (fastif
     "commandEngine",
     commands ? commands.createCommandEngine(fastify, { endSession: opts.endSession }) : null,
   );
+  const { cdpService } = fastify;
+  fastify.decorate(
+    "personControl",
+    new PersonControl(cdpService.humanControl, fastify.commandEngine),
+  );
   fastify.decorate(
     "recordingService",
     opts.recording ? new RecordingService(opts.recording.maxBytes) : null,
@@ -112,6 +120,7 @@ const steelBrowserPlugin: FastifyPluginAsync<SteelBrowserConfig> = async (fastif
   await fastify.register(actionsRoutes, { prefix: "/v1" });
   await fastify.register(sessionsRoutes, { prefix: "/v1" });
   await fastify.register(recordingRoutes, { prefix: "/v1" });
+  await fastify.register(controlRoutes, { prefix: "/v1" });
   await fastify.register(cdpRoutes, { prefix: "/v1" });
   await fastify.register(seleniumRoutes);
   await fastify.register(filesRoutes, { prefix: "/v1" });

@@ -8,7 +8,9 @@ const SECRET_CHARS = 100_000;
 
 const CODES = 65_536;
 
+/** Also what a person typed while they used the browser. See services/human-control. */
 export const SECRET_FIELD = `(element) =>
+  globalThis.__steelPerson?.touched?.has(element) ||
   (element instanceof HTMLInputElement && element.type === "password") ||
   ((element instanceof HTMLInputElement ||
     element instanceof HTMLTextAreaElement ||
@@ -178,6 +180,18 @@ export function htmlForms(secrets: string[]): string[] {
     ];
   });
 }
+
+/** The fields that a person filled, for reads that see no script. IDs of nodes are never reused. */
+const personFields = new WeakMap<CDPSession, Set<number>>();
+
+export function markPersonFields(session: CDPSession, backendNodeIds: number[]): void {
+  const known = personFields.get(session) ?? new Set();
+  for (const id of backendNodeIds) known.add(id);
+  personFields.set(session, known);
+}
+
+export const isPersonField = (session: CDPSession, backendNodeId: number | undefined): boolean =>
+  backendNodeId !== undefined && personFields.get(session)?.has(backendNodeId) === true;
 
 let scans = 0;
 

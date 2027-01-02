@@ -76,6 +76,8 @@ Send a random `Idempotency-Key` header to make retries safe. A request with a ke
 | `page` | The tab the execution used, with its URL and title. |
 | `dialog` | A dialog that is open on the tab and blocks it until it closes. See [Dialogs](#dialogs). |
 | `held` | Tabs with keys or a mouse button still held down, such as `[{ "tab": "t1", "keys": ["Shift"], "button": "left" }]`. Held input applies to later input on its tab until it is let go. Left out when nothing is held. |
+| `needsPerson` | What the page seems to need from a person: `sign_in`, `bot_check`, `code`, `qr`, or `phone_approval`. It is a guess from the page's text and fields. |
+| `blockedSites` | Sites that the browser could not reach since the last response because they are dangerous or in the private network, such as `[{ "site": "router.local", "reason": "private_network" }]`. The other reason is `malicious`. |
 | `next` | Send it as `after` in your next request. Valid for an hour. |
 | `epochChanged` | Set when the execution ran with `after`. `true` when, since that `after`, another execution changed the page, a quick action ran on the session's tabs, or the browser restarted. Input from a CDP client or the live view does not count. |
 | `replayed` | `true` when this is the stored result of an earlier request with the same `Idempotency-Key` or `after`. Nothing ran again. |
@@ -221,16 +223,22 @@ Request errors have no execution, so their body has no `id` or `state`. The body
 | 400 | `invalid_request` |
 | 413 | `invalid_request` (the body is too large) |
 | 415 | `invalid_request` (the body is not JSON) |
+| 409 | `read_first` |
 | 410 | `session_ended` |
 | 422 | `key_conflict`, `invalid_operation_token`, `unknown_execution` |
+| 423 | `person_in_control` |
 | 429 | `queue_full`, `expired`, `records_full` |
 | 500 | `internal_error` |
 
 `invalid_operation_token` means the engine no longer knows your `after`, for example because it is older than an hour or the session holds too many records. The response carries a fresh `next`. If you sent the same commands before, check the page first, because they may have run.
 
+`person_in_control` means that a person took the browser over, and nothing runs until they hand it back. `read_first` means that a person used the browser or that it was paused, so the page may be another one. Take a snapshot first. Only the `dialog` command works before that, because an open dialog has to be answered before the page can be read. The program that runs the browser switches between the two, and a server without one never returns these codes.
+
+What a person typed while in control is replaced with `••••••••` in everything that commands return. A command that could show it in another way, such as `pdf`, fails with `hidden_from_ai`.
+
 An unexpected error inside the engine returns `500` with `{ "error": { "code": "internal_error", ... } }` and no execution. The commands may have run, so the response carries `x-should-retry: false` when the request had neither an `Idempotency-Key` nor `after`, and `x-should-retry: true` otherwise. Steel's SDKs follow this header.
 
-Command errors appear in `results[i].error`. The codes are `stale_ref`, `not_actionable`, `dialog_pending`, `element_not_found`, `invalid_argument`, `tab_not_found`, `tab_crashed`, `frame_not_found`, `tab_required`, `forbidden_url`, `forbidden_file`, `navigation_failed`, `download_failed`, `pdf_unreadable`, `script_error`, `timeout`, `cancelled`, `session_ended`, `browser_restarted`, `unknown_command`, and `internal_error`. `reason` adds detail, for example `covered`, `offscreen`, `no_box`, `before_click`, `disabled`, `ambiguous`, `not_editable`, `read_only`, `not_focusable`, `not_checkable`, `disabled_option`, `detached`, `content_changed`, `unverified`, `missing`, `not_frame`, `dialog_closed`, or `unanswered`.
+Command errors appear in `results[i].error`. The codes are `stale_ref`, `not_actionable`, `dialog_pending`, `element_not_found`, `invalid_argument`, `tab_not_found`, `tab_crashed`, `frame_not_found`, `tab_required`, `forbidden_url`, `forbidden_file`, `navigation_failed`, `download_failed`, `pdf_unreadable`, `script_error`, `timeout`, `cancelled`, `hidden_from_ai`, `person_in_control`, `session_ended`, `browser_restarted`, `unknown_command`, and `internal_error`. `reason` adds detail, for example `covered`, `offscreen`, `no_box`, `before_click`, `disabled`, `ambiguous`, `not_editable`, `read_only`, `not_focusable`, `not_checkable`, `disabled_option`, `detached`, `content_changed`, `unverified`, `missing`, `not_frame`, `dialog_closed`, or `unanswered`.
 
 ## Older request forms
 

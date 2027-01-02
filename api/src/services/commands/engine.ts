@@ -27,6 +27,9 @@ import {
   type LegacyControl,
   type LegacyRequest,
 } from "./legacy.js";
+import { noteChangedFields } from "../human-control/fields.js";
+import { needsPerson } from "../human-control/needs-person.js";
+import { hideIn } from "../human-control/person-values.js";
 import { isFinal, type ErrorInfo, type Execution, type ExecutionState } from "./records.js";
 import { combine, errorInfo, within } from "./results.js";
 import {
@@ -50,6 +53,31 @@ const BLOCKED = Symbol("blocked");
 const RECOVERS = new Set(["navigate", "reload"]);
 
 const MAX_IDEMPOTENCY_KEY = 255;
+
+/** After a person used the browser, one of these has to come before the next change. */
+const SHOWS_PAGE = new Set(["snapshot", "navigate", "screenshot"]);
+
+const MAX_DIALOG_TEXT = 500;
+
+const READ_FIRST = {
+  person: "A person used the browser, so the page may be another one now. Read it first.",
+  paused: "The browser was paused, so the page may have changed. Read it first.",
+};
+
+function changesBeforeReading(commands: Command[]): boolean {
+  const first = commands.findIndex((command) => SHOWS_PAGE.has(command.command));
+  const before = commands.slice(0, first < 0 ? undefined : first);
+  // An open dialog has to be answered before the page can be read.
+  return before.some((command) => isMutating(command) && command.command !== "dialog");
+}
+
+/** A dialog as the person sees it. */
+export interface PageDialog {
+  id: string;
+  target: string;
+  type: string;
+  message: string;
+}
 
 export interface EngineOptions {
   limits?: Partial<EngineLimits>;
@@ -169,11 +197,83 @@ export class CommandEngine {
   }
 
   async handle(request: EngineRequest): Promise<EngineResponse> {
-    try {
-      return await this.dispatch(request);
-    } catch (error) {
-      return internal(error, request.idempotencyKey !== undefined || carriesAfter(request.body));
+    return this.forAi(() =>
+      this.dispatch(request).catch((error) =>
+        internal(error, request.idempotencyKey !== undefined || carriesAfter(request.body)),
+      ),
+    );
+  }
+
+  /**
+   * Nothing gets out while a person uses the browser, also not what started before. Afterwards,
+   * what they typed is hidden in every answer.
+   */
+  private async forAi(run: () => Promise<EngineResponse>): Promise<EngineResponse> {
+    const { control } = this.host;
+    if (control?.isPerson) return inUse();
+    const response = await run();
+    if (!control) return response;
+    if (control.isPerson) return inUse();
+    return { ...response, body: hideIn(response.body, (text) => control.values.hide(text)) };
+  }
+
+  /** Stops what runs and what waits, between two inputs. Resolves when it has stopped. */
+  async stopWork(graceMs: number): Promise<void> {
+    const active = this.active;
+    if (!active) return;
+    const error = { code: "person_in_control", message: "A person took over the browser." };
+    for (const job of active.queue.splice(0)) {
+      this.finish(active, job.execution, "cancelled", error);
     }
+    const job = active.running;
+    if (!job) return;
+    job.cancelled = true;
+    const inflight = job.inflight;
+    await within(
+      Promise.resolve(inflight).catch(() => undefined),
+      graceMs,
+    );
+    // It can send no more input from here on, even if it goes on waiting for the page.
+    this.interrupted(job, error);
+    this.finish(active, job.execution, "cancelled", error);
+    await within(
+      Promise.resolve(this.activeTab(job)?.release()).catch(() => undefined),
+      graceMs,
+    );
+  }
+
+  private activeTab(job: Job): Tab | undefined {
+    return job.tab ? this.active?.tabs.get(job.tab) : undefined;
+  }
+
+  tabs(): Tab[] {
+    return this.active?.tabs.list() ?? [];
+  }
+
+  /** The dialog that holds up a tab, for the person who uses the browser. */
+  openDialog(): PageDialog | undefined {
+    for (const tab of this.tabs()) {
+      const dialog = tab.blocking && openDialogOn(this.active!, tab.id);
+      if (!dialog) continue;
+      const { id, type, message } = dialog;
+      return { id, target: tab.targetId, type, message: message.slice(0, MAX_DIALOG_TEXT) };
+    }
+    return undefined;
+  }
+
+  /** False when another dialog is open by now, which nobody has seen yet. */
+  async answerDialog(tab: Tab, id: string, accept: boolean): Promise<boolean> {
+    const dialog = tab.blocking ? openDialogOn(this.active!, tab.id) : undefined;
+    if (dialog?.id !== id) return false;
+    // Without a text, the page would get an empty one.
+    const text = accept && dialog.type === "prompt" ? dialog.defaultPrompt ?? "" : undefined;
+    await tab.answerDialog(accept, text);
+    return true;
+  }
+
+  /** True while a file arrives. Pausing then would break it off. */
+  downloading(): boolean {
+    return this.active?.downloads.running() ?? false;
   }
 
   executionStatus(sessionId: string, id: string): Promise<EngineResponse> {
@@ -185,6 +285,13 @@ export class CommandEngine {
   }
 
   private async control(
+    sessionId: string,
+    run: (active: ActiveSession, deadline: number) => Promise<EngineResponse>,
+  ): Promise<EngineResponse> {
+    return this.forAi(() => this.runControl(sessionId, run));
+  }
+
+  private async runControl(
     sessionId: string,
     run: (active: ActiveSession, deadline: number) => Promise<EngineResponse>,
   ): Promise<EngineResponse> {
@@ -308,6 +415,10 @@ export class CommandEngine {
         { next: records.issue() },
       );
     }
+    const unread = this.host.control?.unread;
+    if (unread && changesBeforeReading(body.commands)) {
+      return failure("read_first", READ_FIRST[unread], { next: records.issue() });
+    }
     if (active.queue.length >= this.limits.maxQueued) {
       return failure("queue_full", "Too many executions are waiting in this session.", {}, 1);
     }
@@ -331,6 +442,7 @@ export class CommandEngine {
       current: null,
       inflight: null,
       touched: false,
+      hanging: new Map(),
       answering: false,
       cancelled: false,
     });
@@ -452,6 +564,8 @@ export class CommandEngine {
       ...(execution.error ? { stopped: execution.error } : {}),
       results: execution.results,
       ...(execution.observe ? { observe: execution.observe } : {}),
+      ...(execution.blockedSites ? { blockedSites: execution.blockedSites } : {}),
+      ...(execution.needsPerson ? { needsPerson: execution.needsPerson } : {}),
       page,
       ...dialogNote(active, execution.tab ? active.tabs.get(execution.tab) : undefined),
       ...heldNote(active),
@@ -530,7 +644,8 @@ export class CommandEngine {
       job.tab = undefined;
       execution.ran++;
       const ctx = this.context(active, job);
-      const result = await this.track(active, job, command, ctx, execute(ctx, command));
+      const work = this.checkTabs(job).then(() => execute(ctx, command));
+      const result = await this.track(active, job, command, ctx, work);
       if (!result) {
         return;
       }
@@ -539,6 +654,9 @@ export class CommandEngine {
       if (!result.ok) {
         break;
       }
+      if (SHOWS_PAGE.has(command.command)) {
+        this.host.control?.pageRead();
+      }
     }
     if (job.observe) {
       if (await this.stopped(active, job)) {
@@ -546,7 +664,9 @@ export class CommandEngine {
       }
       job.touched = false;
       const ctx = this.context(active, job);
-      const observed = await this.track(active, job, null, ctx, observe(ctx, job.observe));
+      const { observe: options } = job;
+      const work = this.checkTabs(job).then(() => observe(ctx, options));
+      const observed = await this.track(active, job, null, ctx, work);
       if (!observed) {
         return;
       }
@@ -556,11 +676,57 @@ export class CommandEngine {
       return;
     }
     execution.page = (await within(pageInfo(active, execution.tab), STEP_MS)) ?? null;
+    const blocked = await this.host.control?.warnings.news();
+    if (blocked?.length) {
+      execution.blockedSites = blocked.map(({ site, reason }) => ({ site, reason }));
+    }
+    if (job.observe || job.commands.some(({ command }) => SHOWS_PAGE.has(command))) {
+      await this.lookForNeeds(active, execution);
+    }
     this.finish(
       active,
       execution,
       execution.results.every((result) => result.ok) ? "completed" : "failed",
     );
+  }
+
+  /**
+   * Looks for what the person typed in tabs where that was not possible before. Until it is, no
+   * command can use such a tab. See `usable`.
+   */
+  private async checkTabs(job: Job): Promise<void> {
+    const { control } = this.host;
+    const check = async (tab: Tab) => {
+      // After a crash the page starts again, without what was in its fields.
+      if (tab.closed || tab.crashed) return void control!.unchecked.delete(tab);
+      // A tab that hangs would hold up each command, also those for other tabs.
+      if (tab.blocking || job.hanging.get(tab) === tab.commits) return;
+      const until = this.now() + STEP_MS;
+      while (this.now() < until && !tab.blocking) {
+        const checking = noteChangedFields(tab, control!.values).then(
+          () => true,
+          () => false,
+        );
+        if (await within(checking, until - this.now())) return void control!.unchecked.delete(tab);
+        // The page was just replaced by another one.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!tab.blocking) job.hanging.set(tab, tab.commits);
+    };
+    await Promise.all([...(control?.unchecked ?? [])].map(check));
+  }
+
+  /** Notes what the page needs from a person, for the AI and for whoever watches. */
+  private async lookForNeeds(active: ActiveSession, execution: Execution): Promise<void> {
+    const tab = execution.page ? active.tabs.get(execution.page.tab) : undefined;
+    if (!this.host.control || !tab || tab.blocking || tab.crashed) return;
+    const needs = await within(
+      needsPerson(tab).catch(() => undefined),
+      STEP_MS,
+    );
+    if (needs === undefined) return;
+    this.host.control.needs = needs;
+    if (needs) execution.needsPerson = needs;
   }
 
   private context(active: ActiveSession, job: Job): Context {
@@ -896,6 +1062,13 @@ function failure(
     headers: retryAfter ? { "retry-after": String(retryAfter) } : {},
     body: { ...fields, error: { code, message } },
   };
+}
+
+function inUse(): EngineResponse {
+  return failure(
+    "person_in_control",
+    "A person is using this browser now. Nothing can be read or done until they hand it back.",
+  );
 }
 
 function expired(): EngineResponse {

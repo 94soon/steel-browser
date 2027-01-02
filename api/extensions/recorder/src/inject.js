@@ -43,6 +43,9 @@ record({
     }
   },
   packFn: pack,
+  // Passwords, codes and everything else in a field stay out of the recording.
+  maskAllInputs: true,
+  maskTextSelector: "[contenteditable], [contenteditable] *",
   sampling: {
     media: 800,
   },
@@ -55,6 +58,9 @@ record({
 addEventListener("pagehide", flush);
 addEventListener("pageshow", (event) => {
   if (event.persisted) record.takeFullSnapshot(true);
+});
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === "START_OVER") record.takeFullSnapshot(true);
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flush();

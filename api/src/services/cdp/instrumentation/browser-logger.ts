@@ -1,6 +1,7 @@
 import { BrowserEventUnion } from "./types.js";
 import { ErrorLog } from "./error-log.js";
 import { LogStorage } from "./storage/index.js";
+import type { HumanControl } from "../../human-control/human-control.js";
 import { EventEmitter } from "events";
 import { BrowserEventType, EmitEvent } from "../../../types/enums.js";
 
@@ -25,6 +26,7 @@ export interface BrowserLogger {
   flush?(): Promise<void>;
   getStorage?(): LogStorage | null;
   readonly errors?: ErrorLog;
+  readonly control?: HumanControl;
   on?(event: EmitEvent.Log, listener: (event: BrowserEventUnion, context: Context) => void): this;
   off?(event: EmitEvent.Log, listener: (event: BrowserEventUnion, context: Context) => void): this;
 }
@@ -34,6 +36,8 @@ export interface CreateBrowserLoggerOptions {
   initialContext?: Context;
   storage?: LogStorage;
   enableConsoleLogging?: boolean;
+  /** While a person uses the browser, only that they started and stopped is logged. */
+  control?: HumanControl;
 }
 
 export function createBrowserLogger(options: CreateBrowserLoggerOptions): BrowserLogger {
@@ -60,9 +64,27 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
     }
   };
 
+  if (options.control) {
+    options.control.onSwitch = (holder) =>
+      record({
+        type: BrowserEventType.Control,
+        timestamp: new Date().toISOString(),
+        control: { holder },
+      });
+  }
+
   const getContext = (): Readonly<Context> => context;
 
+  const { control } = options;
   const record = (event: BrowserEventUnion) => {
+    if (event.type === BrowserEventType.RequestFailed && "error" in event) {
+      if (!event.error.canceled) control?.warnings.failed(event.error.url);
+    }
+    if (control?.isPerson && event.type !== BrowserEventType.Control) {
+      // Later errors name the page that they happened on.
+      if (event.type === BrowserEventType.Navigation) errors.add(event);
+      return;
+    }
     const mergedEvent = { ...context, ...event };
 
     if (enableConsoleLogging) {
@@ -112,6 +134,7 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
     flush,
     getStorage,
     errors,
+    control,
     on,
     off,
   };

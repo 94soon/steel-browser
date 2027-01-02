@@ -9,7 +9,7 @@ import {
 } from "./ax.js";
 import type { ItemSignature, RefEntry, RefTable } from "./refs.js";
 import { within } from "./results.js";
-import { hideSecrets, SECRET_MASK, secretMask } from "./secrets.js";
+import { hideSecrets, isPersonField, SECRET_MASK, secretMask } from "./secrets.js";
 
 type DomCapture = Protocol.DOMSnapshot.CaptureSnapshotResponse;
 type DomDocument = Protocol.DOMSnapshot.DocumentSnapshot;
@@ -251,7 +251,7 @@ async function readFrame(
     frame.root ? {} : { frameId: frame.frameId },
   );
   const built = outline(axNodes);
-  const facts = readDom(await capture(frame, captures), frame.frameId);
+  const facts = readDom(frame.session, await capture(frame, captures), frame.frameId);
   for (const node of built.byIndex) {
     if (node) {
       applyFacts(node, facts);
@@ -674,7 +674,10 @@ function listItem(
 
 const EDITABLE = ["", "true", "plaintext-only"];
 
-function secretField(dom: DomView, node: number): boolean {
+function secretField(session: CDPSession, dom: DomView, node: number): boolean {
+  if (isPersonField(session, dom.backendNodeId(node))) {
+    return true;
+  }
   const tag = dom.tag(node);
   const concealed = dom.concealed(node);
   if (tag === "input" || tag === "textarea") {
@@ -704,7 +707,7 @@ export async function scanSecrets(session: CDPSession): Promise<SecretScan> {
   const fields: Array<{ dom: DomView; node: number; value: string }> = [];
   for (const dom of views) {
     for (let node = 0; node < dom.size; node++) {
-      if (dom.isElement(node) && secretField(dom, node)) {
+      if (dom.isElement(node) && secretField(session, dom, node)) {
         const value = secretValue(dom, node);
         if (value) {
           fields.push({ dom, node, value });
@@ -734,7 +737,7 @@ export async function secretsIn(session: CDPSession): Promise<string[]> {
   return (await scanSecrets(session)).values;
 }
 
-function readDom(capture: DomCapture | null, frameId: string): DomFacts {
+function readDom(session: CDPSession, capture: DomCapture | null, frameId: string): DomFacts {
   const facts: DomFacts = { affordances: new Map(), secrets: new Set(), hide: (text) => text };
   const document = capture?.documents.find((doc) => capture.strings[doc.frameId] === frameId);
   if (!capture || !document) {
@@ -761,7 +764,7 @@ function readDom(capture: DomCapture | null, frameId: string): DomFacts {
       body = node;
     }
     const backendNodeId = dom.backendNodeId(node);
-    if (backendNodeId !== undefined && secretField(dom, node)) {
+    if (backendNodeId !== undefined && secretField(session, dom, node)) {
       facts.secrets.add(backendNodeId);
       const value = secretValue(dom, node);
       if (value) {

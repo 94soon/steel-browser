@@ -12,9 +12,11 @@ import { loadConfig } from "../src/config.js";
 import { buildMcpApp } from "../src/mcp/app.js";
 import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
+import { SigningKeys } from "../src/mcp/view-channel.js";
 import { DockerRunner } from "../src/runners/docker.js";
 import { SessionManager } from "../src/sessions.js";
-import { browserKeyOf, callTool } from "./mcp-client.js";
+import { browserKeyOf, callTool, textOf } from "./mcp-client.js";
+import { openView } from "./view-client.js";
 
 const KEY = "docker-test-key-0123";
 const instanceName = `t-${randomUUID().slice(0, 8)}`;
@@ -180,7 +182,9 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
 
   it("gives each conversation a browser that only it can use", { timeout: 90_000 }, async () => {
     const log = pino({ level: "silent" });
+    const signing = await SigningKeys.open();
     const tools = await BrowserTools.create({
+      signing,
       sessions,
       log,
       dashboardUrl: base,
@@ -195,10 +199,13 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     const tool = (name: string, args: object) => callTool(address, KEY, name, args);
 
     const key = browserKeyOf(await tool("open_browser", { url: "about:blank" }));
-    const frame = async () => (await tool("live_frame", { browser_key: key })).structuredContent;
-    expect(await frame()).toMatchObject({ status: "live", url: "about:blank" });
-    expect((await frame()).remaining).toBeGreaterThan(0);
-    expect((await frame()).image).toMatch(/^\/9j\//);
+    const viewServer = await signing.publicKey();
+    const view = await openView(tool, key, { server: viewServer });
+    const frame = async () => (await view.watch()).value;
+    const first = await view.watch();
+    expect(first.value).toMatchObject({ status: "live", holder: "ai", url: "about:blank" });
+    expect(first.value.remaining).toBeGreaterThan(0);
+    expect([...first.picture.slice(0, 2)]).toEqual([0xff, 0xd8]);
 
     // The live view follows the AI to another tab.
     const url = "http://localhost:3000/v1/health";
@@ -235,6 +242,24 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     const picture = await tool("screenshot", { browser_key: key, pdf_page: 1, tab: "t2" });
     expect(picture.content[0].mimeType, picture.content[0].text).toBe("image/webp");
 
+    // A person takes over, and the AI starts again from the page they left.
+    const look = { browser_key: key, as: "tabs" };
+    expect(await view.act({ do: "take" })).toMatchObject({ done: true, holder: "person" });
+    expect((await tool("read_page", look)).isError).toBe(true);
+    expect(await view.act({ do: "hand_back" })).toMatchObject({ done: true, holder: "ai" });
+    const scroll = { browser_key: key, steps: [{ do: "scroll" }] };
+    expect(textOf(await tool("act", scroll))).toContain("None of your steps ran");
+
+    // A paused container stands still until the person goes on.
+    const owned = sessions.findByKey({ ownerId: "local" }, key)!;
+    const stateOf = () => docker("inspect", "-f", "{{.State.Status}}", container(owned));
+    await call("POST", `/v1/sessions/${owned.id}/pause`);
+    expect([stateOf(), (await frame()).paused]).toEqual(["paused", "person"]);
+    expect((await tool("read_page", look)).isError).toBe(true);
+    expect(await view.act({ do: "resume" })).toMatchObject({ done: true });
+    await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBeDefined();
+    expect([stateOf(), (await frame()).paused]).toEqual(["running", undefined]);
+
     // Another conversation has a browser of its own, and knows the ID of this one.
     const owner = { ownerId: "local" };
     const otherKey = browserKeyOf(await tool("open_browser", { url: "about:blank" }));
@@ -242,8 +267,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     for (const name of ["read_page", "screenshot", "close_browser"]) {
       expect((await tool(name, { browser_key: session.id })).isError, name).toBe(true);
     }
-    const watched = await tool("live_frame", { browser_key: session.id });
-    expect(watched.structuredContent).toEqual({ status: "ended" });
+    expect(await openView(tool, session.id, { server: viewServer })).toEqual({ status: "ended" });
     const read = await tool("read_page", { browser_key: otherKey, as: "tabs" });
     expect(read.content[0].text).toContain("about:blank");
     expect(read.content[0].text).not.toContain(url);
@@ -265,7 +289,10 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     expect(again.byKey(owner, key).status).toBe("live");
 
     await tool("close_browser", { browser_key: otherKey });
+    // A paused browser can be closed too.
+    await call("POST", `/v1/sessions/${session.id}/pause`);
     await call("POST", `/v1/sessions/${session.id}/release`);
+    await expect.poll(leftovers, { timeout: 15_000 }).toBe("");
     tools.close();
     await server.close();
   });
