@@ -122,6 +122,8 @@ const tooOld = () =>
     "This browser was opened before the server could do this. A new browser can.",
   );
 
+const stillWorking = () =>
+  new ApiError(409, "still_working", "The AI's steps take too long. Try again soon.");
 const isPaused = () =>
   new ApiError(409, "session_paused", "This browser is paused. Resume it first.");
 
@@ -410,15 +412,23 @@ export class SessionManager {
   ): Promise<void> {
     const endpoints = this.liveEndpoints(session);
     if (!(await this.rested(connection))) {
-      throw new ApiError(409, "still_working", "The AI's steps take too long. Try again soon.");
+      throw stillWorking();
     }
     // Someone used it after the time was up.
     if (by === "idle" && Date.now() < this.closesAt(session)) return;
+    // Also steps that another manager began, which this one doesn't know about.
+    const deadline = Date.now() + MAX_REST_WAIT_MS;
+    while ((await controlState(endpoints))?.working) {
+      if (Date.now() > deadline) throw stillWorking();
+      await sleep(READY_POLL_MS);
+    }
     const control = await notePause(endpoints);
     if (!control) throw tooOld();
     if (control.downloading) {
       throw new ApiError(409, "downloading", "The browser is downloading a file. Try again soon.");
     }
+    // The next manager would not know who paused it.
+    if (this.closing) throw shuttingDown();
     clearTimeout(connection.timer);
     for (const socket of connection.sockets) socket.destroy();
     await this.runner.pause(session.id);
@@ -1075,7 +1085,7 @@ export class SessionManager {
         return await this.pause(session, "idle");
       } catch (error) {
         // It is not idle after all. The next sweep looks again.
-        const busy = ["downloading", "still_working"];
+        const busy = ["downloading", "still_working", "shutting_down"];
         if (error instanceof ApiError && busy.includes(error.code)) return;
         this.log.warn({ sessionId: session.id, reason: message(error) }, "Could not pause");
       }

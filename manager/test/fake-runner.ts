@@ -18,6 +18,8 @@ export interface FakeBrowser {
   /** Who uses it, and "unknown" in a browser from before people could take control. */
   holder: "anyone" | "ai" | "person" | "unknown";
   downloading: boolean;
+  /** Steps that run in it, also some that another manager sent. */
+  working?: boolean;
   needs?: string;
   /** What the page asks, as long as nobody answered. */
   dialog?: object;
@@ -162,7 +164,7 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
         browser.holder = sent.holder ?? browser.holder;
         return reply({
           holder: browser.holder,
-          working: false,
+          working: browser.working ?? false,
           downloading: browser.downloading,
           needs: browser.needs,
           dialog: browser.dialog,

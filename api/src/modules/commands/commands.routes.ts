@@ -75,9 +75,15 @@ async function routes(server: FastifyInstance) {
   if (!engine) {
     return;
   }
-  server.setErrorHandler<FastifyError>(async (error, _request, reply) => {
+  server.setErrorHandler<FastifyError>(async (error, request, reply) => {
     const status = error.statusCode ?? 500;
     if (status >= 500) {
+      // The message can quote the page or what was typed, so only the place is logged.
+      const at = error.stack
+        ?.split("\n")
+        .filter((line) => /^\s+at /.test(line))
+        .slice(0, 8);
+      request.log.error({ name: error.name, at }, "Commands request failed");
       return reply
         .code(500)
         .headers({ "x-should-retry": "false" })

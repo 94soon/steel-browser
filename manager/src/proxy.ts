@@ -4,6 +4,7 @@ import http, {
   type ServerResponse,
 } from "node:http";
 import type { Duplex } from "node:stream";
+import { causeOf, REQUEST_ID_HEADER } from "./request-log.js";
 import type { Endpoint } from "./runners/runner.js";
 
 const HOP_BY_HOP = [
@@ -32,16 +33,31 @@ function requestHeaders(request: IncomingMessage, target: Endpoint): IncomingHtt
   };
 }
 
+interface ProxyOptions {
+  sandbox?: boolean;
+  requestId?: string;
+  /** Called with the cause, when the browser can't be reached. */
+  onFailure?: (cause: string) => void;
+}
+
 /** Forwards a request whose body has not been read yet. */
 export function proxyRequest(
   request: IncomingMessage,
   response: ServerResponse,
   target: Endpoint,
   path: string,
-  { sandbox = true } = {},
+  { sandbox = true, requestId, onFailure }: ProxyOptions = {},
 ): void {
   const upstream = http.request(
-    { ...target, method: request.method, path, headers: requestHeaders(request, target) },
+    {
+      ...target,
+      method: request.method,
+      path,
+      headers: {
+        ...requestHeaders(request, target),
+        ...(requestId && { [REQUEST_ID_HEADER]: requestId }),
+      },
+    },
     (answer) => {
       const headers = Object.fromEntries(
         Object.entries(without(answer.headers, [...HOP_BY_HOP, "set-cookie"])).filter(
@@ -63,7 +79,9 @@ export function proxyRequest(
       answer.pipe(response);
     },
   );
-  upstream.on("error", () => {
+  upstream.on("error", (error) => {
+    // Otherwise the caller left, and that ended it.
+    if (!response.destroyed) onFailure?.(causeOf(error));
     if (response.headersSent) {
       response.destroy();
       return;
@@ -107,6 +125,7 @@ export function proxyUpgrade(
   target: Endpoint,
   path: string,
   onUse: () => void,
+  onFailure?: (cause: string) => void,
 ): void {
   const upstream = http.request({
     ...target,
@@ -114,8 +133,12 @@ export function proxyUpgrade(
     headers: { ...requestHeaders(request, target), connection: "Upgrade", upgrade: "websocket" },
   });
   socket.on("close", () => upstream.destroy());
-  upstream.on("error", () => refuseUpgrade(socket, 502));
+  upstream.on("error", (error) => {
+    if (!socket.destroyed) onFailure?.(causeOf(error));
+    refuseUpgrade(socket, 502);
+  });
   upstream.on("response", (answer) => {
+    onFailure?.(`HTTP ${answer.statusCode}`);
     answer.resume();
     refuseUpgrade(socket, 502);
   });
