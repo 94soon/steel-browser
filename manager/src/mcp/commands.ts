@@ -30,6 +30,15 @@ interface CommandResult {
   loading?: boolean;
   moved?: boolean;
   navigated?: boolean;
+  downloads?: { id: string; file: string }[];
+  /** Of a PDF: its ID and name. */
+  download?: string;
+  file?: string;
+  /** Of a PDF: how many pages it has, and which of them value holds. */
+  pages?: number;
+  firstPage?: number;
+  lastPage?: number;
+  hasText?: boolean;
 }
 
 /** An answer of steel-browser's Commands API. See docs/COMMANDS.md. */
@@ -101,11 +110,11 @@ export async function runCommands(
 }
 
 /** Cuts a text to `max` characters, at the end of a line if there is one. */
-export function clip(text: string, offset = 0, max = MAX_TEXT): string {
+export function clip(text: string, offset = 0, max = MAX_TEXT, call = "read_page"): string {
   if (offset + max >= text.length) return text.slice(offset);
   const lineEnd = text.lastIndexOf("\n", offset + max) + 1;
   const end = lineEnd > offset ? lineEnd : offset + max;
-  const left = `${text.length - end} more characters. Read on with read_page and offset ${end}`;
+  const left = `${text.length - end} more characters. Read on with ${call} and offset ${end}`;
   const tip = max < MAX_TEXT ? ', or read an article with read_page as "text"' : "";
   return `${text.slice(offset, end).trimEnd()}\n[${left}${tip}.]`;
 }
@@ -118,6 +127,8 @@ const HINTS: Record<string, string> = {
   element_not_found: "Call read_page to see what is on the page now.",
   not_actionable: "Something else may be in the way. Call read_page or screenshot to see it.",
   dialog_pending: 'Answer the open dialog with a step such as {"do":"dialog","action":"accept"}.',
+  pdf_unreadable:
+    "No tool can read this file. Tell the user why. Never ask for the password of a PDF in the chat.",
   tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
 };
 
@@ -139,6 +150,25 @@ function tidy(snapshot: string): string {
     .join("\n");
 }
 
+/** Names the file too, because the newest download may be another one by then. */
+const readPdfCall = ({ download }: CommandResult, page: number) =>
+  `read_page as "pdf", file "${download}", pdf_page ${page}`;
+
+/** What an AI needs to know about the pages of a PDF that it read. */
+function describePages(result: CommandResult, offset: number): string {
+  const { download, value, pages, firstPage, lastPage, hasText } = result;
+  const facts = [`These are pages ${firstPage} to ${lastPage} of ${pages} of ${download}.`];
+  if (!hasText) {
+    facts.push("They have no text, so they are probably scans. No tool can read those.");
+  }
+  if (String(value).length > offset + MAX_TEXT) {
+    facts.push("The page is long. Its end says how to read the rest of it.");
+  } else if (lastPage! < pages!) {
+    facts.push(`Read on with ${readPdfCall(result, lastPage! + 1)}.`);
+  }
+  return facts.join(" ");
+}
+
 /** What an AI needs to know about an execution, in as few words as possible. */
 export function describeExecution(execution: Execution, offset = 0): string {
   const { results, observe, page, dialog, stopped } = execution;
@@ -153,14 +183,27 @@ export function describeExecution(execution: Execution, offset = 0): string {
       content.push(`${step} failed. ${result.error ? reason(result.error) : ""}`);
       facts.push(`${step} failed, and the steps after it did not run.`);
       const hint = HINTS[result.error?.code ?? ""];
-      if (hint) facts.push(hint);
+      // The file is fine when only the page doesn't exist.
+      if (hint && result.error?.reason !== "no_page") facts.push(hint);
     }
     if (result.opened?.length) facts.push(`${step} opened tab ${result.opened.join(", ")}.`);
+    for (const { id, file } of result.downloads ?? []) {
+      facts.push(
+        `${step} downloaded a file, ${id}, and the page stayed as it was. If it is a PDF, read it with read_page as "pdf". No tool can read other files.`,
+      );
+      // The site chose the name.
+      content.push(`Name of ${id}: ${file}`);
+    }
     if (result.loading) facts.push(`${step}: the page is still loading.`);
     if (result.moved === false) facts.push(`${step}: nothing scrolled.`);
     if (result.navigated === false) facts.push(`${step}: there was no page to go to.`);
     if (result.snapshot !== undefined) content.push(clip(tidy(result.snapshot), offset));
-    if (result.value !== undefined) {
+    if (result.pages) {
+      facts.push(describePages(result, offset));
+      content.push(`Name of ${result.download}: ${result.file}`);
+      const call = readPdfCall(result, result.firstPage!);
+      content.push(clip(String(result.value), offset, MAX_TEXT, call));
+    } else if (result.value !== undefined) {
       const value = result.value;
       content.push(clip(typeof value === "string" ? value : JSON.stringify(value), offset));
     }

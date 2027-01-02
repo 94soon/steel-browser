@@ -175,6 +175,15 @@ const COMMANDS = [
     printBackground: z.boolean().optional(),
   }),
   strict({
+    command: z.literal("read_pdf"),
+    file: z
+      .string()
+      .regex(/^f-\d+$/)
+      .optional(),
+    page: z.number().int().min(1).optional(),
+    maxChars: z.number().int().min(1).max(100_000).optional(),
+  }),
+  strict({
     command: z.literal("scroll"),
     direction: z.enum(["up", "down", "left", "right"]).optional(),
     amount: z.number().min(1).optional(),

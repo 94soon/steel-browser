@@ -256,6 +256,11 @@ export class CDPService extends EventEmitter {
     return this.browserInstance;
   }
 
+  /** The session that Chrome reports downloads to. */
+  public getDownloadEvents(): CDPSession | null {
+    return this.downloadSettings;
+  }
+
   public getLaunchConfig(): BrowserLauncherOptions | undefined {
     return this.launchConfig;
   }

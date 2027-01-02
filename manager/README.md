@@ -95,11 +95,13 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 | --- | --- |
 | `open_browser`, `show_browser`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 닫기 |
 | `navigate`, `act` | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행 |
-| `read_page`, `screenshot` | 페이지 내용과 탭 목록 읽기, 화면 찍기 |
+| `read_page`, `screenshot` | 페이지 내용, 탭 목록, PDF의 글 읽기, 화면 찍기 |
 | `read_errors` | 콘솔 오류와 실패한 요청을 최근 것부터 읽기. 기본 20개, 최대 100개 |
 | `run_script` | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음 |
 
 조작한 뒤에는 바뀐 부분만 돌려주고, 같은 요청이 두 번 오면 한 번만 실행합니다. 파일 올리기와 내려받기는 아직 없습니다.
+
+PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습니다. Chrome이 PDF를 화면에 띄우지 않고 세션 안에 내려받으므로 실시간 화면은 그대로 있습니다. 스캔한 그림뿐인 PDF, 비밀번호가 걸린 PDF, 50MB가 넘는 PDF는 읽지 못하고 그 이유를 알려 줍니다.
 
 ### AI가 읽는 오류
 

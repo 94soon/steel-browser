@@ -428,6 +428,36 @@ describe("tools", () => {
     expect(browser.requests).toHaveLength(1);
   });
 
+  it("reads the PDF that the browser downloaded, from any page", async () => {
+    const { key, browser } = await openBrowser();
+    browser.answer = execution({
+      results: [
+        {
+          command: "read_pdf",
+          ok: true,
+          effect: "none",
+          value: "[Page 4]\nTotal",
+          ...{ download: "f-2", file: "bill.pdf", pages: 9, firstPage: 4, lastPage: 4 },
+          hasText: true,
+        },
+      ],
+    });
+    const args = { browser_key: key, as: "pdf", file: "f-2", pdf_page: 4 };
+    const { text } = await tool("read_page", args);
+    expect(JSON.parse(browser.requests[0]!.body).commands).toEqual([
+      { command: "read_pdf", file: "f-2", page: 4, maxChars: MAX_TEXT },
+    ]);
+    expect(text).toContain('file "f-2", pdf_page 5');
+    expect(text).toContain("[Page 4]\nTotal");
+
+    // A browser from before an update answers that it doesn't know the command.
+    const error = { code: "invalid_request", message: "No matching discriminator" };
+    browser.answer = { status: 400, error };
+    const outdated = await tool("read_page", args);
+    expect(outdated.isError).toBe(true);
+    expect(outdated.text).toContain("Call open_browser");
+  });
+
   it("waits for steps that take long", async () => {
     const { key, browser } = await openBrowser();
     browser.answer = (url: string) =>
@@ -550,6 +580,42 @@ describe("describing a page", () => {
     const outside = text.slice(0, text.indexOf(`<web-page-${mark}>`));
     expect(outside).not.toMatch(/TITLE|ERROR|SNAPSHOT|DIALOG/);
     expect(text.endsWith(`</web-page-${mark}>`)).toBe(true);
+  });
+
+  it("tells how to read a downloaded PDF, and keeps its name and text inside the marks", () => {
+    const describePdf = (changes: object) =>
+      describeExecution(
+        execution({
+          results: [{ command: "navigate", ok: true, effect: "applied", ...changes }],
+        }),
+      ).split(/(?=<web-page-)/);
+    const [facts, page] = describePdf({ downloads: [{ id: "f-1", file: "NAME.pdf" }] });
+    expect(facts).toContain("f-1");
+    expect(facts).toContain('read_page as "pdf"');
+    expect(facts).not.toContain("NAME");
+    expect(page).toContain("NAME.pdf");
+
+    const scan = {
+      download: "f-1",
+      file: "NAME.pdf",
+      value: "[Page 1]\n",
+      pages: 1,
+      firstPage: 1,
+      lastPage: 1,
+      hasText: false,
+    };
+    const [scanFacts] = describePdf(scan);
+    expect(scanFacts).toContain("scans");
+    expect(scanFacts).not.toContain("pdf_page");
+
+    // The rest of a long page comes before the next page.
+    const long = { ...scan, value: "a".repeat(MAX_TEXT + 1), pages: 2, hasText: true };
+    const [longFacts, longPage] = describePdf(long);
+    expect(longFacts).not.toContain("pdf_page 2");
+    expect(longPage).toContain(`file "f-1", pdf_page 1 and offset ${MAX_TEXT}`);
+
+    const error = { code: "pdf_unreadable", reason: "no_page", message: "It has 9 pages." };
+    expect(describePdf({ ok: false, error })[0]).not.toContain("No tool");
   });
 
   it("drops empty containers but no text", () => {

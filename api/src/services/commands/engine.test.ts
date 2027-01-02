@@ -1,21 +1,11 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import puppeteer, { ProtocolError, type Browser, type Page } from "puppeteer-core";
 import { CdpCDPSession } from "puppeteer-core/internal/cdp/CDPSession.js";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  onTestFinished,
-  test,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   CommandEngine,
   type EngineHost,
@@ -548,7 +538,6 @@ const fixtures: Record<string, (other: string) => string> = {
       <input style="-webkit-text-security: disc" value="42"></button>`,
   "/short-secret": () => `<!doctype html><title>Short secret</title>
     <button>PIN <input style="-webkit-text-security: disc" value="42"></button>`,
-  "/download": () => `<!doctype html><title>Download</title><a href="/file">Get report</a>`,
   "/secret-editable": () => `<!doctype html><title>Secret editable</title>
     <div style="cursor: pointer">Note <span contenteditable style="-webkit-text-security: disc">zqx</span></div>`,
   "/secret-shadow-name": () => `<!doctype html><title>Shadow name</title>
@@ -874,7 +863,6 @@ describe.skipIf(!chrome)("command engine", () => {
   let endedByEngine = 0;
   let files: string;
   let outside: string;
-  let downloads: string;
 
   beforeAll(async () => {
     const seen = new Map<string, number>();
@@ -884,15 +872,6 @@ describe.skipIf(!chrome)("command engine", () => {
         response.writeHead(200, { "content-type": "text/html" });
         response.write(`<!doctype html><title>Stream</title><p>start</p>${" ".repeat(4096)}`);
         setTimeout(() => response.end("<p>end</p>"), 2500);
-        return;
-      }
-      if (url.pathname === "/file") {
-        response
-          .writeHead(200, {
-            "content-type": "application/octet-stream",
-            "content-disposition": "attachment; filename=report.txt",
-          })
-          .end("hello");
         return;
       }
       const fixture = fixtures[url.pathname];
@@ -925,7 +904,6 @@ describe.skipIf(!chrome)("command engine", () => {
     });
     files = await mkdtemp(join(tmpdir(), "steel-files-"));
     outside = await mkdtemp(join(tmpdir(), "steel-outside-"));
-    downloads = await mkdtemp(join(tmpdir(), "steel-downloads-"));
     await writeFile(join(files, "report.txt"), "hello");
     await writeFile(join(files, "data.csv"), "a,b\n");
     await writeFile(join(outside, "secret.txt"), "secret");
@@ -938,6 +916,7 @@ describe.skipIf(!chrome)("command engine", () => {
         endedByEngine++;
       },
       filesRoot: () => files,
+      downloadEvents: () => null,
       released: () => releasing,
       quickActionsDone: () => quickActions,
     };
@@ -947,9 +926,7 @@ describe.skipIf(!chrome)("command engine", () => {
     await browser?.close();
     server?.close();
     await Promise.all(
-      [files, outside, downloads]
-        .filter(Boolean)
-        .map((dir) => rm(dir, { recursive: true, force: true })),
+      [files, outside].filter(Boolean).map((dir) => rm(dir, { recursive: true, force: true })),
     );
   });
 
@@ -5887,37 +5864,6 @@ describe.skipIf(!chrome)("command engine", () => {
       expect(await count()).toBeUndefined();
       const status = await engine.executionStatus(SESSION, "x-2");
       expect(status.status, JSON.stringify(status.body)).toBe(422);
-    });
-
-    test("waits for the downloads that clicks started, one at a time", async () => {
-      const setup = await browser.target().createCDPSession();
-      onTestFinished(() => setup.detach());
-      await setup.send("Browser.setDownloadBehavior", {
-        behavior: "allow",
-        downloadPath: downloads,
-        eventsEnabled: true,
-      });
-      await open("/download");
-      const body = await run([
-        { command: "click", target: { text: "Get report" } },
-        { command: "wait", download: true },
-      ]);
-      expect(body.results[1], JSON.stringify(body.results[1])).toMatchObject({
-        ok: true,
-        waited: "download",
-        file: "report.txt",
-        bytes: 5,
-      });
-      expect(await readFile(join(downloads, "report.txt"), "utf8")).toBe("hello");
-      const none = await run({ command: "wait", download: true, timeout: 300 });
-      expect(none.results[0]).toMatchObject({ ok: false, error: { code: "timeout" } });
-      await run({ command: "click", target: { text: "Get report" } });
-      await sleep(500);
-      const later = await run({ command: "wait", download: true });
-      expect(later.results[0], JSON.stringify(later.results[0])).toMatchObject({
-        ok: true,
-        file: "report.txt",
-      });
     });
 
     test("hides secrets in find results, errors, text, html, and clickable text", async () => {

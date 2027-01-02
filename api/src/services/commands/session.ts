@@ -1,6 +1,7 @@
-import type { Browser } from "puppeteer-core";
+import type { Browser, CDPSession } from "puppeteer-core";
 import type { Command, CommandRequest } from "./commands.js";
 import type { Dialog } from "./dialogs.js";
+import { Downloads } from "./downloads.js";
 import { DEFAULT_RECORD_LIMITS, Records, type Execution, type RecordLimits } from "./records.js";
 import { RefTable } from "./refs.js";
 import { TabRegistry, type BrowserHost, type OpenDialogs, type TabEvents } from "./tabs.js";
@@ -8,6 +9,8 @@ import { TabRegistry, type BrowserHost, type OpenDialogs, type TabEvents } from 
 export interface EngineHost extends BrowserHost {
   endSession(id: string): Promise<void>;
   filesRoot(): string;
+  /** The session that Chrome sends its download events to. */
+  downloadEvents(): CDPSession | null;
   released(id: string): boolean;
   quickActionsDone(): Promise<void>;
 }
@@ -41,8 +44,6 @@ export const STEP_MS = 1_000;
 
 export const KEPT_SNAPSHOTS = 32;
 
-export const KEPT_DOWNLOADS = 50;
-
 export type Observe = NonNullable<CommandRequest["observe"]>;
 
 export interface Job {
@@ -60,15 +61,6 @@ export interface Job {
   cancelled: boolean;
 }
 
-export interface Download {
-  file: string;
-  url: string;
-  startedAt: number;
-  state?: "completed" | "canceled";
-  bytes?: number;
-  taken: boolean;
-}
-
 interface KeptSnapshot {
   tab: string;
   options: string;
@@ -81,6 +73,7 @@ export class Counters {
   tabs = 0;
   snapshots = 0;
   dialogs = 0;
+  downloads = 0;
 }
 
 export class ActiveSession {
@@ -91,7 +84,7 @@ export class ActiveSession {
   readonly dialogs = new Map<string, Dialog>();
   readonly kept = new Map<string, KeptSnapshot>();
   readonly latest = new Map<string, string>();
-  readonly downloads = new Map<string, Download>();
+  readonly downloads = new Downloads(() => `f-${++this.counters.downloads}`);
   running: Job | null = null;
   browser: Browser | null = null;
   pumping = false;

@@ -12,6 +12,7 @@ export type CommandErrorCode =
   | "forbidden_file"
   | "navigation_failed"
   | "download_failed"
+  | "pdf_unreadable"
   | "script_error"
   | "timeout"
   | "cancelled"
