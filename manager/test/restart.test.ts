@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pino } from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -281,6 +282,20 @@ describe("replacing the manager", () => {
     await replace({ MAX_SESSIONS: "1" });
     expect(runner.browsers.size).toBe(0);
     await create();
+  });
+
+  it("goes on while the disk refuses writes, and writes the changes later", async () => {
+    const [id, other] = [await create(), await create()];
+    const disk = new DatabaseSync(join(dir, "default.db"));
+    disk.exec("BEGIN IMMEDIATE");
+    await manager.sessions.release(manager.sessions.get(owner, id), { via: "api" });
+    expect(runner.browsers.has(id)).toBe(false);
+    disk.exec("ROLLBACK");
+    disk.close();
+
+    manager.sessions.touch(manager.sessions.get(owner, other), { via: "api" });
+    await kill();
+    expect(describeSession(id)).toMatchObject({ status: "released", endReason: "released" });
   });
 
   it("keeps the links' tokens from other users of the computer", async () => {
