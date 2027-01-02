@@ -1,11 +1,14 @@
-import { restoreAiAccess, revokeAiAccess, type Session } from "../api";
+import { useState } from "react";
+import { extendSession, restoreAiAccess, revokeAiAccess, type Session } from "../api";
 import {
   formatActor,
   formatBytes,
   formatDate,
   formatDuration,
   formatEndReason,
+  formatError,
   formatProxy,
+  formatRemaining,
   formatTime,
   sessionPhase,
 } from "../format";
@@ -17,6 +20,9 @@ type Detail = {
   value: string;
   copy?: boolean;
 };
+
+/** The names of the limits, as in the rows below. */
+const closesBy = { idle: "Idle timeout", timeout: "Timeout" };
 
 const aiAccess = { on: "On", revoked: "Turned off", none: "None" };
 
@@ -46,6 +52,12 @@ function detailsFor(session: Session): Detail[][] {
     time.push({ label: "End reason", value: formatEndReason(session) });
     if (session.endedBy) time.push({ label: "Ended by", value: formatActor(session.endedBy) });
   } else {
+    if (session.remaining !== undefined) {
+      time.push({ label: "Time left", value: formatRemaining(session) });
+    }
+    if (session.closesBecause) {
+      time.push({ label: "Closes by", value: closesBy[session.closesBecause] });
+    }
     time.push({
       label: "Timeout",
       value: session.expiresAt ? formatDuration(session.timeout) : "None",
@@ -104,6 +116,40 @@ function TurnOnAi({ sessionId, onDone }: { sessionId: string; onDone: () => void
   );
 }
 
+function AddTime({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {
+  const [state, setState] = useState<"ready" | "pending" | { error: string }>("ready");
+
+  const add = async () => {
+    setState("pending");
+    try {
+      await extendSession(sessionId);
+      setState("ready");
+      onDone();
+    } catch (cause) {
+      setState({ error: formatError(cause) });
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="fact-action"
+        disabled={state === "pending"}
+        title="Keeps this browser open for 30 more minutes, even if nobody uses it"
+        onClick={() => void add()}
+      >
+        Add 30 min
+      </button>
+      {typeof state === "object" && (
+        <span className="fact-error" role="alert">
+          {state.error}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function Details({ session, onChanged }: { session: Session; onChanged: () => void }) {
   return detailsFor(session).map((group) => (
     <dl key={group[0]?.label} className="facts">
@@ -119,6 +165,9 @@ export function Details({ session, onChanged }: { session: Session; onChanged: (
               <span className="fact-value" title={value}>
                 {value}
               </span>
+            )}
+            {label === "Time left" && session.canExtend && (
+              <AddTime key={session.id} sessionId={session.id} onDone={onChanged} />
             )}
             {label === "AI access" && session.aiAccess === "on" && (
               <TurnOffAi sessionId={session.id} onDone={onChanged} />

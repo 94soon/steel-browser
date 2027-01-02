@@ -29,6 +29,8 @@ const VIEWPORT = { width: 1280, height: 800 };
 /** Claude moves results of more than about 150,000 characters to a file. */
 const MAX_IMAGE = 130_000;
 const FRAME_WAIT_MS = 8000;
+/** From then on, each answer says how long the browser stays open. */
+const ENDS_SOON_MS = 5 * 60_000;
 
 const INSTRUCTIONS = `Controls real web browsers that run on the user's own server.
 Start with open_browser. It returns a browser_key and the page. Every other call needs that key, and it works only for that browser.
@@ -231,9 +233,9 @@ export class BrowserTools {
         const idle = Math.round(sessions.idleTimeoutMs / 60_000);
         const head =
           `browser_key: ${controlKey}\n` +
-          `It closes when it isn't used for ${idle} minutes, and at ${new Date(
+          `It closes when it isn't used for ${idle} minutes, and in any case at ${new Date(
             session.expiresAt,
-          ).toISOString()} at the latest.\n` +
+          ).toISOString()} unless the user adds time in the dashboard.\n` +
           `If the user can't see the live view here, it is also at ${dashboardUrl} on the computer that runs the server.`;
         if (!url) return answer(`${head}\nThe page is empty. Call navigate.`);
         try {
@@ -555,7 +557,7 @@ export class BrowserTools {
         tabUrl: this.lastUrl.get(endpoints),
       });
       sessions.byKey(principal, key);
-      return { status: "live", expiresAt: session.expiresAt, ...frame };
+      return { status: "live", remaining: sessions.remainingMs(session), ...frame };
     } catch (error) {
       if (error instanceof ApiError && error.code === "access_revoked") {
         return { status: "ended", reason: "revoked" };
@@ -565,6 +567,21 @@ export class BrowserTools {
       if (error instanceof ApiError) return { status: "ended", reason: session?.endReason };
       throw error;
     }
+  }
+
+  /** An AI that just used the browser can only run out of time, so this is not about no use. */
+  private endsSoon(principal: Principal, key: string): { type: "text"; text: string }[] {
+    const session = this.options.sessions.findByKey(principal, key);
+    const left = (session?.expiresAt ?? 0) - Date.now();
+    if (session?.status !== "live" || left >= ENDS_SOON_MS) return [];
+    const minutes = Math.floor(left / 60_000);
+    const time = minutes < 1 ? "less than a minute" : `${minutes} min`;
+    return [
+      {
+        type: "text",
+        text: `This browser closes in ${time}, even while it is used. Tell the user, who can add time in the dashboard, and finish the important steps first.`,
+      },
+    ];
   }
 
   /** Records each call, and turns errors into something the AI can act on. */
@@ -587,6 +604,7 @@ export class BrowserTools {
       try {
         if (sessions.isClosing) throw shuttingDown();
         const result = await run(args);
+        if (key) result.content.push(...this.endsSoon(principal, key));
         log.info({ ...entry, ms: Date.now() - startedAt }, "Tool call");
         return result;
       } catch (error) {

@@ -158,8 +158,11 @@ export function sessionPhase(session: Session): SessionPhase {
   return session.debugUrl ? "live" : "starting";
 }
 
-export function formatRemaining(closesAt: string): string {
-  const minutes = Math.max(0, Math.ceil((Date.parse(closesAt) - Date.now()) / 60_000));
+/** Rounds down, so that it never promises more time than there is. */
+export function formatRemaining({ remaining }: Session): string {
+  if (remaining === undefined) return "Running";
+  const minutes = Math.floor(remaining / 60_000);
+  if (minutes < 1) return "Under 1 min left";
   if (minutes < 60) return `${minutes} min left`;
   const rest = minutes % 60;
   return `${Math.floor(minutes / 60)} hr${rest > 0 ? ` ${rest} min` : ""} left`;
@@ -188,7 +191,8 @@ const errorMessages: Record<string, string> = {
   session_limit_reached: "All sessions are in use. Release one and try again.",
   start_failed: "The browser didn't start. Try again.",
   session_ended: "The session ended while it was starting.",
-  shutting_down: "The server is shutting down.",
+  shutting_down: "The server is restarting. Try again in a moment.",
+  longest_time_reached: "This browser can't stay open any longer.",
 };
 
 export function formatError(error: unknown): string {

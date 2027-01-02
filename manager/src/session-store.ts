@@ -29,7 +29,12 @@ export interface SessionRecord {
   /** "idle" while the browser starts, as in the steel-browser API. */
   status: "idle" | "live" | "released" | "failed";
   createdAt: number;
+  /** When it ends even if it is used. */
   expiresAt: number;
+  /** How far expiresAt can move. The browser's container was started with this limit. */
+  maxExpiresAt?: number;
+  /** A person asked for it to stay open until then, used or not. */
+  keepUntil?: number;
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;

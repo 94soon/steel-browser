@@ -52,6 +52,11 @@
         white-space: nowrap;
         color: var(--muted);
       }
+      #time {
+        flex: none;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
       button {
         flex: none;
         min-height: 44px;
@@ -98,6 +103,7 @@
       <header>
         <span id="state" role="status"></span>
         <span id="page"></span>
+        <span id="time"></span>
         <button id="expand" hidden></button>
       </header>
       <div id="screen">
@@ -124,6 +130,9 @@
           revoked: "Access to this browser was turned off in the dashboard.",
           crashed: "This browser closed unexpectedly.",
           failed: "The browser did not open.",
+          underMinute: "Under 1 min left",
+          minutes: (minutes) => `${minutes} min left`,
+          hours: (hours, minutes) => `${hours} hr ${minutes} min left`,
           noFrames: "Can't get the live picture. Trying again…",
         },
         ko: {
@@ -140,6 +149,9 @@
           revoked: "관리 화면에서 이 브라우저의 접근을 끊었어요.",
           crashed: "브라우저가 예기치 않게 닫혔어요.",
           failed: "브라우저를 열지 못했어요.",
+          underMinute: "1분 안에 닫힘",
+          minutes: (minutes) => `${minutes}분 남음`,
+          hours: (hours, minutes) => `${hours}시간 ${minutes}분 남음`,
           noFrames: "실시간 화면을 가져올 수 없어요. 다시 시도하고 있어요…",
         },
       };
@@ -165,6 +177,8 @@
       let browserKey;
       let state = "connecting";
       let message = "connecting";
+      /** Until the browser closes if nobody uses it, in milliseconds. */
+      let remaining;
       let inView = true;
       let wake = () => {};
 
@@ -172,11 +186,21 @@
         if (element.textContent !== value) element.textContent = value;
       };
 
+      /** Rounds down, so that it never promises more time than there is. */
+      function remainingText() {
+        if (state !== "live" || remaining === undefined) return "";
+        const minutes = Math.floor(remaining / 60_000);
+        if (minutes < 1) return text.underMinute;
+        if (minutes < 60) return text.minutes(minutes);
+        return text.hours(Math.floor(minutes / 60), minutes % 60);
+      }
+
       function render() {
         const context = app.getHostContext() ?? {};
         const fullscreen = context.displayMode === "fullscreen";
         setText($("state"), text[state]);
         $("state").dataset.live = state === "live";
+        setText($("time"), remainingText());
         setText($("message"), message ? text[message] : "");
         $("message").hidden = !message;
         $("frame").hidden = Boolean(message);
@@ -235,6 +259,7 @@
             if (next.status === "retry") throw new Error("Not ready");
             backoff = 0;
             state = "live";
+            remaining = next.remaining;
             if (next.image) {
               version = next.version;
               $("frame").src = `data:image/jpeg;base64,${next.image}`;

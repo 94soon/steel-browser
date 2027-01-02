@@ -878,6 +878,15 @@ p {
   cursor: pointer;
 }
 
+.fact dd:has(.fact-error) {
+  flex-wrap: wrap;
+}
+
+.fact-error {
+  flex-basis: 100%;
+  color: var(--red-11);
+}
+
 .fact-action[data-variant="danger"] {
   color: var(--red-11);
 }

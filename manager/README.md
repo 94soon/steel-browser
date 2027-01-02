@@ -6,6 +6,7 @@
 - 동시에 3개까지 뜹니다. 한도를 넘으면 실행 중인 세션은 그대로 두고 새 요청을 429로 거절합니다.
 - AI가 연 브라우저는 그 브라우저를 연 대화만 씁니다. 다른 대화는 보거나 조작하거나 닫지 못합니다.
 - 15분 동안 아무도 쓰지 않는 브라우저는 닫습니다.
+- 관리 페이지의 `Show details`에서 브라우저가 언제, 어느 제한 때문에 닫히는지 보고 30분씩 늘릴 수 있습니다. 늘린 시간 동안은 쓰지 않아도 열려 있고, 서버를 업데이트해도 그대로입니다. 연 때부터 `MAX_SESSION_TIMEOUT_MS`(기본 24시간)까지만 늘어납니다. AI는 늘릴 수 없고, 5분이 남지 않으면 답에서 알려 줍니다.
 - 시간이 다 되거나 브라우저가 비정상 종료되면 컨테이너와 네트워크를 지우고 이유를 남깁니다.
 - 세션 브라우저는 집이나 회사 네트워크의 다른 기기에 접속하지 못합니다.
 
@@ -163,6 +164,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 | `GET /v1/sessions`, `GET /v1/sessions/:id` | 목록, 상태 |
 | `POST /v1/sessions/:id/release` | 그 세션만 종료 |
 | `POST /v1/sessions/:id/revoke`, `restore` | 그 세션을 연 AI의 접근 끊기, 다시 켜기 |
+| `POST /v1/sessions/:id/extend` | 닫히는 시각을 30분 늦추기 |
 | `POST /v1/sessions/release` | 내 세션 모두 종료 |
 | `POST /v1/sessions/:id/commands` | 클릭, 입력 같은 명령 실행 |
 | `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf` | 지금 페이지 읽기 |
