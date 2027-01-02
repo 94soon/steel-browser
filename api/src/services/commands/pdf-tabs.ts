@@ -112,6 +112,10 @@ export class PdfTabs {
           address: again?.address,
         },
         {
+          loading: (opened) => {
+            this.addresses.set(opened.address, download);
+            this.views.set(place, { tab: place, download, viewer: opened });
+          },
           unlocked: (password) => {
             download.password = password;
             this.passwords.set(download.url, password);
@@ -124,10 +128,7 @@ export class PdfTabs {
         },
         again?.go,
       );
-      this.addresses.set(viewer.address, download);
-      const view = { tab: place, download, viewer };
-      this.views.set(place, view);
-      return view;
+      return { tab: place, download, viewer };
     } catch (error) {
       if (!tab) {
         await this.tabs.close(place).catch(() => undefined);

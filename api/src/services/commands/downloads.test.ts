@@ -286,11 +286,23 @@ describe("downloads", () => {
     expect(await page!.evaluate("given")).toEqual([]);
   });
 
+  test("goes back within a page that took the address of a PDF", async () => {
+    await run(open("/locked.pdf"));
+    signedOut = true;
+    await run({ command: "reload" });
+    const [page] = await browser.pages();
+    await page!.evaluate(`history.pushState(null, "", "#step")`);
+    const [back, title] = await run({ command: "back" }, { command: "get", what: "title" });
+    expect(back).toMatchObject({ ok: true, url: `${base}/locked.pdf` });
+    expect(title!.value).toBe("Sign in");
+  }, 15_000);
+
   test("goes back to a PDF that only the page had", async () => {
     await run(open("/embeds-blob"), { command: "wait", ms: 300 });
     const [page] = await browser.pages();
     await page!.evaluate(`location.href = document.querySelector("embed").src`);
-    await page!.waitForSelector("canvas");
+    // The user can leave before the viewer has drawn anything.
+    await page!.waitForSelector("header");
     const shown = page!.url();
     await run(open("/"));
     const before = await page!.evaluate("history.length");

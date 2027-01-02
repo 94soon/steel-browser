@@ -41,6 +41,13 @@ export interface ViewedPdf {
   address?: string;
 }
 
+export interface ViewerEvents {
+  /** The tab goes to the viewer's address now. The user can leave it again at any time. */
+  loading(viewer: PdfViewer): void;
+  unlocked(password: string): void;
+  closed(): void;
+}
+
 /** Without data, the PDF has no such page. */
 export interface PagePicture {
   pages: number;
@@ -59,6 +66,7 @@ export class PdfViewer {
   private readonly base: string;
   private readonly binding = `unlocked_${randomBytes(8).toString("hex")}`;
   private closed = false;
+  private readonly arrived = Promise.withResolvers<void>();
   private showing = true;
   /** The page load that got the viewer. */
   private loaderId?: string;
@@ -69,7 +77,7 @@ export class PdfViewer {
     private readonly file: FileHandle,
     private readonly size: number,
     private readonly pdf: ViewedPdf,
-    private readonly events: { unlocked(password: string): void; closed(): void },
+    private readonly events: ViewerEvents,
   ) {
     this.invented = !/^https?:/.test(pdf.url);
     this.base =
@@ -85,7 +93,7 @@ export class PdfViewer {
   static async open(
     page: Page,
     pdf: ViewedPdf,
-    events: { unlocked(password: string): void; closed(): void },
+    events: ViewerEvents,
     go?: () => Promise<unknown>,
   ): Promise<PdfViewer> {
     const file = await open(pdf.path);
@@ -116,6 +124,7 @@ export class PdfViewer {
       return;
     }
     this.closed = true;
+    this.arrived.resolve();
     this.page.off("close", this.onClosed);
     this.events.closed();
     await Promise.allSettled([this.session.detach(), this.file.close()]);
@@ -123,7 +132,7 @@ export class PdfViewer {
 
   /** Another page took its place, maybe at the same address. */
   private readonly onNavigated = ({ frame }: Protocol.Page.FrameNavigatedEvent) => {
-    if (!frame.parentId && frame.loaderId !== this.loaderId) {
+    if (!frame.parentId && this.loaderId && frame.loaderId !== this.loaderId) {
       void this.close();
     }
   };
@@ -157,11 +166,24 @@ export class PdfViewer {
       }),
     ]);
     page.on("close", this.onClosed);
+    session.on("Page.frameNavigated", this.onNavigated);
+    this.events.loading(this);
     await (go?.() ?? page.goto(this.address, { waitUntil: "domcontentloaded", timeout: OPEN_MS }));
     this.showing = false;
-    session.on("Page.frameNavigated", this.onNavigated);
-    await session.send("Network.setBypassServiceWorker", { bypass: false });
-    await this.locked();
+    this.arrived.resolve();
+    if (!this.loaderId) {
+      // The tab got there without loading the address, such as within the site's own page.
+      await this.close();
+      return;
+    }
+    await Promise.all([
+      session.send("Network.setBypassServiceWorker", { bypass: false }),
+      this.locked(),
+    ]).catch((error) => {
+      if (!this.closed) {
+        throw error;
+      }
+    });
   }
 
   private async answer({ requestId, request, networkId }: Protocol.Fetch.RequestPausedEvent) {
@@ -232,6 +254,7 @@ export class PdfViewer {
   }
 
   private async evaluate<T>(expression: string): Promise<T> {
+    await this.arrived.promise;
     const { result, exceptionDetails } = await this.session.send("Runtime.evaluate", {
       expression,
       awaitPromise: true,
