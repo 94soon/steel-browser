@@ -56,6 +56,12 @@ describe("TypedText", () => {
     );
   });
 
+  it.each(["1--2", "ben_", "İb"])("hides a short text in any case: %s", (value) => {
+    const text = typed([value], ["next"]);
+    expect(text.hide(`got ${value}!`)).toBe(`got ${X}!`);
+    expect(text.hide(`got ${value.toLowerCase()}!`)).toBe(`got ${X}!`);
+  });
+
   it("keeps the line numbers of scripts", () => {
     const message = "at app.js:10:5 and https://a.example/cart:10:5, got";
     expect(typed(["10"], ["5"]).hide(`${message} 10`)).toBe(`${message} ${X}`);

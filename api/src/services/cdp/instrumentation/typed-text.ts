@@ -70,8 +70,9 @@ function toPlain(source: string, decodes = true): Plain {
         const usual = letter.normalize("NFKC");
         if (usual.length === 1) letter = usual;
       }
-      const lower = letter.toLowerCase();
-      if (lower.length === 1) letter = lower;
+      // The Turkish "İ" becomes "i" and a separate dot in lower case.
+      if (letter === "\u0307") continue;
+      letter = letter.toLowerCase()[0];
       if (GAP.test(letter)) {
         if (text.endsWith(" ")) continue;
         letter = " ";
@@ -115,6 +116,12 @@ class Lookup {
     const set = this.sets.get(text.length);
     if (set) set.add(text);
     else this.sets.set(text.length, new Set([text]));
+  }
+
+  /** Also with its gaps, because in "ben_" the last one is a part of the word. */
+  addShort(text: string): void {
+    if (!text.trim()) return;
+    for (const form of [text, text.trimStart(), text.trimEnd(), text.trim()]) this.add(form);
   }
 
   find(text: string, found: (start: number, end: number) => void): void {
@@ -168,8 +175,7 @@ export class TypedText {
     this.words.find(text, hideWord);
     // A page can complain after the first letter.
     const newest = new Lookup();
-    const last = toPlain(this.last).text.trim();
-    if (last) newest.add(last);
+    newest.addShort(toPlain(this.last).text);
     newest.find(text, hideWord);
 
     let result = "";
@@ -202,7 +208,7 @@ export class TypedText {
       const wasErased = previous.length === value.length + 1 && previous.startsWith(value);
       // What was there on the way to a longer text would only hide ordinary short words.
       if (!goesOn && !wasErased && previous.length > 1 && !isLongEnough(previous)) {
-        this.words.add(toPlain(previous).text.trim());
+        this.words.addShort(toPlain(previous).text);
       }
     }
     const wasSensitive = this.values.get(value);
@@ -229,7 +235,7 @@ export class TypedText {
     for (const [value, isSensitive] of this.values) {
       if (value === this.last && !isLongEnough(value)) continue;
       if (isLongEnough(value)) this.index(value, isSensitive);
-      else if (value.length > 1) this.words.add(toPlain(value).text.trim());
+      else if (value.length > 1) this.words.addShort(toPlain(value).text);
     }
   }
 
@@ -238,7 +244,11 @@ export class TypedText {
     for (const form of new Set([toPlain(value).text, toPlain(value, false).text])) {
       // Otherwise this would hide the start of every address.
       const text = form.trim().replace(/^https?:\/\/(?:www\.)?/, "");
-      if (!isLongEnough(text)) continue;
+      if (!isLongEnough(text)) {
+        // Gaps and codes were counted before, as in "1--2".
+        this.words.addShort(form);
+        continue;
+      }
       this.indexParts(text, PART);
       if (sensitive) this.indexParts(text, SENSITIVE_PART);
       if (WIDE.test(text)) {
