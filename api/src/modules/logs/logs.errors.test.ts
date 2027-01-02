@@ -12,6 +12,23 @@ import { InMemoryStorage } from "../../services/cdp/instrumentation/storage/inde
 import { ShutdownReason } from "../../services/cdp/plugins/core/base-plugin.js";
 import logsRoutes from "./logs.routes.js";
 
+vi.mock("../../services/file.service.js", () => ({
+  FileService: {
+    getInstance: () => ({
+      cleanupFiles: vi.fn().mockResolvedValue(undefined),
+      getBaseFilesPath: () => os.tmpdir(),
+    }),
+  },
+}));
+
+vi.mock("../../services/timezone-fetcher.service.js", () => ({
+  TimezoneFetcher: class {
+    getTimezone() {
+      return Promise.resolve("UTC");
+    }
+  },
+}));
+
 vi.mock("../../utils/extensions.js", () => ({
   getExtensionPaths: vi.fn().mockResolvedValue([]),
 }));
