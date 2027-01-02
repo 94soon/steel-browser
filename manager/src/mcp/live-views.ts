@@ -177,7 +177,7 @@ export class LiveViews {
       while (session.pausedAt && !isNews() && Date.now() < deadline && !sessions.isClosing) {
         await sleep(PAUSE_POLL_MS);
       }
-      const now = { ...control(), ...sessions.timeLeft(session), typing: allowTyping };
+      const now = { ...control(), ...sessions.times.timeLeft(session), typing: allowTyping };
       return { value: { status: "live", state: stateNow(), ...now } };
     }
     const endpoints = sessions.liveEndpoints(session);
@@ -204,7 +204,7 @@ export class LiveViews {
         status: "live",
         state: stateNow(),
         ...control(),
-        ...sessions.timeLeft(session),
+        ...sessions.times.timeLeft(session),
         typing: allowTyping,
         ...page,
       },

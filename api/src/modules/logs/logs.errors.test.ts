@@ -163,7 +163,15 @@ describe.skipIf(!process.env.CHROME_EXECUTABLE_PATH)("GET /v1/logs/errors", () =
       `${origin.replace("127.0.0.1", "localhost")}/early`,
     );
     const frame = page.frames()[1];
-    await (await frame.$("#name"))!.type("green turtle");
+    const field = (await frame.$("#name"))!;
+    // Chrome sometimes takes only the first letter while the frame is new.
+    await expect
+      .poll(async () => {
+        await field.evaluate((input) => ((input as HTMLInputElement).value = ""));
+        await field.type("green turtle");
+        return field.evaluate((input) => (input as HTMLInputElement).value);
+      })
+      .toBe("green turtle");
     await frame.evaluate(() => fetch("/missing-in-frame"));
     await page.evaluate(() => console.error("the frame sent green turtle"));
     await expect.poll(async () => JSON.stringify(await read())).toContain("the frame sent ••••");

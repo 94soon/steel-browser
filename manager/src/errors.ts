@@ -11,3 +11,6 @@ export class ApiError extends Error {
 }
 
 export const notFound = () => new ApiError(404, "session_not_found", "Session not found.");
+
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);

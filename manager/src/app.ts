@@ -16,7 +16,8 @@ import { z } from "zod";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
 import { logFailures, newRequestId } from "./request-log.js";
-import { shuttingDown, type SessionManager } from "./sessions.js";
+import { shuttingDown } from "./session-errors.js";
+import type { SessionManager } from "./sessions.js";
 
 declare module "fastify" {
   interface FastifyRequest {
