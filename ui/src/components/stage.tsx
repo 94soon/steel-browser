@@ -103,7 +103,15 @@ function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
   );
 }
 
-export function Stage({ session, replayOpen }: { session: Session; replayOpen: boolean }) {
+export function Stage({
+  session,
+  serverStartedAt,
+  replayOpen,
+}: {
+  session: Session;
+  serverStartedAt: string | undefined;
+  replayOpen: boolean;
+}) {
   const { width, height } = session.dimensions ?? { width: 1920, height: 1080 };
 
   return (
@@ -124,6 +132,8 @@ export function Stage({ session, replayOpen }: { session: Session; replayOpen: b
         </div>
       ) : (
         <LiveFrame
+          // The page in the frame doesn't recover by itself when the server restarts.
+          key={serverStartedAt}
           url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)}
           ratio={width / height}
         />

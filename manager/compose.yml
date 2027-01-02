@@ -18,7 +18,7 @@ services:
     init: true
     # Also starts it again when the computer or Docker restarts.
     restart: unless-stopped
-    # Time to close the browsers that are still open.
+    # Time to finish what an AI is doing. Open browsers stay open for the next container.
     stop_grace_period: 40s
     depends_on:
       browser-image:
@@ -29,6 +29,7 @@ services:
       - "127.0.0.1:${MCP_PORT:-3001}:3001"
     volumes:
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - state:/data
     environment:
       API_KEY: ${API_KEY:?Create .env first. See README.md}
       HOST: 0.0.0.0
@@ -38,6 +39,7 @@ services:
       MCP_ALLOW_SCRIPTS: ${MCP_ALLOW_SCRIPTS:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}
       MANAGER_IN_DOCKER: "true"
+      STATE_DIR: /data
       MAX_SESSIONS: ${MAX_SESSIONS:-}
       SESSION_TIMEOUT_MS: ${SESSION_TIMEOUT_MS:-}
       IDLE_TIMEOUT_MS: ${IDLE_TIMEOUT_MS:-}
@@ -56,6 +58,10 @@ services:
     depends_on:
       manager:
         condition: service_healthy
+
+volumes:
+  # The list of sessions, for the next container.
+  state:
 
 networks:
   default:

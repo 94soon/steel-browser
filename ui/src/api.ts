@@ -27,7 +27,12 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     error?: string;
   };
 
-export type SessionList = { sessions: Session[]; maxSessions?: number };
+export type SessionList = {
+  sessions: Session[];
+  maxSessions?: number;
+  /** Changes when the session manager restarts, which browsers survive. */
+  serverStartedAt?: string;
+};
 
 export type RecordedEvent = eventWithTime | string;
 

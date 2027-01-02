@@ -17,6 +17,8 @@ export interface BrowserSpec {
   env: Record<string, string>;
   /** Stored with the browser, so a restarted manager can pick the session up again. */
   metadata: Record<string, string>;
+  /** It stops by itself after this time, in case no manager is left to stop it. */
+  maxLifetimeMs: number;
 }
 
 export interface BrowserInstance {
@@ -37,6 +39,8 @@ export interface BrowserInstance {
 export interface BrowserRunner {
   /** Resolves once the browser's environment has started. The API may not answer yet. */
   start(spec: BrowserSpec): Promise<BrowserEndpoints>;
+  /** Makes a running browser reachable for this manager, after another one started it. */
+  connect(sessionId: string): Promise<void>;
   /** Notes that the AI's access was taken away, so that a restarted manager still knows it. */
   markRevoked(sessionId: string): Promise<void>;
   /** Takes that note back. Does nothing when there is none. */
