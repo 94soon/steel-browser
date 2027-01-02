@@ -3,7 +3,7 @@ import { open, readFile, type FileHandle } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CDPSession, Frame, Page, Protocol } from "puppeteer-core";
+import type { CDPSession, Page, Protocol } from "puppeteer-core";
 
 const PDFJS = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 
@@ -59,7 +59,9 @@ export class PdfViewer {
   private readonly base: string;
   private readonly binding = `unlocked_${randomBytes(8).toString("hex")}`;
   private closed = false;
-  private through = false;
+  private showing = true;
+  /** The page load that got the viewer. */
+  private loaderId?: string;
 
   private constructor(
     private readonly page: Page,
@@ -100,18 +102,8 @@ export class PdfViewer {
   }
 
   /** Whether it needs a password that the user has not typed yet. */
-  async locked(): Promise<boolean> {
-    const locked = await this.evaluate<boolean>(LOCKED);
-    if (locked && this.pdf.password !== undefined) {
-      await this.evaluate(`pdfViewer.unlock(${JSON.stringify(this.pdf.password)})`);
-      return false;
-    }
-    return locked;
-  }
-
-  /** Whether the site answers the address itself for now. */
-  letThrough(through: boolean) {
-    this.through = through;
+  locked(): Promise<boolean> {
+    return this.evaluate(LOCKED);
   }
 
   picture(page: number, maxLength: number): Promise<PagePicture> {
@@ -123,21 +115,15 @@ export class PdfViewer {
       return;
     }
     this.closed = true;
-    this.page.off("framenavigated", this.onNavigated);
     this.page.off("close", this.onClosed);
     this.events.closed();
     await Promise.allSettled([this.session.detach(), this.file.close()]);
   }
 
-  private readonly onNavigated = (frame: Frame) => {
-    if (frame.parentFrame()) {
-      return;
-    }
-    if (frame.url().replace(/#.*/s, "") !== this.address) {
+  /** Another page took its place, maybe at the same address. */
+  private readonly onNavigated = ({ frame }: Protocol.Page.FrameNavigatedEvent) => {
+    if (!frame.parentId && frame.loaderId !== this.loaderId) {
       void this.close();
-    } else {
-      // The user reloaded it. The password is known if they typed it before.
-      void this.locked().catch(() => undefined);
     }
   };
 
@@ -156,6 +142,7 @@ export class PdfViewer {
       }
     });
     await Promise.all([
+      session.send("Page.enable"),
       session.send("Runtime.enable"),
       session.send("Runtime.addBinding", { name: this.binding }),
       session.send("Network.enable"),
@@ -170,12 +157,13 @@ export class PdfViewer {
     ]);
     page.on("close", this.onClosed);
     await (go?.() ?? page.goto(this.address, { waitUntil: "domcontentloaded", timeout: OPEN_MS }));
-    page.on("framenavigated", this.onNavigated);
+    this.showing = false;
+    session.on("Page.frameNavigated", this.onNavigated);
     await session.send("Network.setBypassServiceWorker", { bypass: false });
     await this.locked();
   }
 
-  private async answer({ requestId, request }: Protocol.Fetch.RequestPausedEvent) {
+  private async answer({ requestId, request, networkId }: Protocol.Fetch.RequestPausedEvent) {
     const reply = (type: string, body: Buffer, headers: Record<string, string> = {}) =>
       this.session.send("Fetch.fulfillRequest", {
         requestId,
@@ -189,15 +177,21 @@ export class PdfViewer {
         body: body.toString("base64"),
       });
     if (request.url.replace(/#.*/s, "") === this.address) {
-      if (this.through) {
+      // The site may have something newer for anyone who loads its address again.
+      if (!this.showing && !this.invented) {
         return this.session.send("Fetch.continueRequest", { requestId });
       }
+      this.loaderId = networkId;
       return reply("text/html; charset=utf-8", await this.html(), {
         "content-security-policy": this.policy(),
         "referrer-policy": "no-referrer",
       });
     }
     const path = request.url.slice(this.base.length);
+    if (path === "password") {
+      // The page asks for it, so that no page of a site is ever given it.
+      return reply("application/json", Buffer.from(JSON.stringify(this.pdf.password ?? null)));
+    }
     const [, begin, end] = BYTES.exec(path)?.map(Number) ?? [];
     if (begin !== undefined && end! > begin && end! - begin <= MAX_CHUNK) {
       const buffer = Buffer.alloc(end! - begin);

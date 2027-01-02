@@ -98,7 +98,7 @@ export class ActiveSession {
 
   constructor(
     readonly id: string,
-    host: BrowserHost,
+    host: EngineHost,
     limits: EngineLimits,
     now: () => number,
     events: TabEvents,
@@ -108,7 +108,7 @@ export class ActiveSession {
     this.records = new Records(limits, now, counters);
     this.refs = new RefTable(limits.maxRefs, counters);
     this.tabs = new TabRegistry(host, events, counters, dialogs);
-    this.pdfs = new PdfTabs(this.tabs);
+    this.pdfs = new PdfTabs(this.tabs, host);
   }
 
   get snapshots(): number {

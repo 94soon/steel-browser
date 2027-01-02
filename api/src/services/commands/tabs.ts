@@ -7,6 +7,7 @@ import {
   type Protocol,
   type Target,
 } from "puppeteer-core";
+import type { Download } from "./downloads.js";
 import { CommandError } from "./errors.js";
 import { within } from "./results.js";
 
@@ -83,7 +84,7 @@ function connectionOf(browser: Browser): Connection | null {
 }
 
 /** What the site answered when the tab last asked for a page. */
-export interface Answer {
+interface Answer {
   url: string;
   pdf: boolean;
   attachment: boolean;
@@ -117,6 +118,10 @@ export class Tab {
   answer: Answer | null = null;
   /** The PDFs that the frames of the page asked for. Chrome doesn't show or save them. */
   readonly framedPdfs = new Set<string>();
+  /** The downloads of PDFs that the page embeds, by address. */
+  readonly savedPdfs = new Map<string, Download>();
+  /** Chrome never closes a tab itself that this opened. */
+  created = false;
   pressed: PressedButton | null = null;
   key: HeldKey | null = null;
   pointer: { x: number; y: number } | null = null;
@@ -137,6 +142,9 @@ export class Tab {
   private readonly onRequest = (event: Protocol.Network.RequestWillBeSentEvent) => {
     if (event.type === "Document" && !event.redirectResponse) {
       this.asked.set(event.requestId, event.request.url);
+    }
+    if (event.type === "Document" && event.frameId === this.targetId) {
+      this.answer = null;
     }
     if (event.type && WATCHED_REQUESTS.has(event.type)) {
       if (this.requests.size >= MAX_TRACKED_REQUESTS) {
@@ -186,6 +194,7 @@ export class Tab {
       this.commits++;
       this.committedAt = Date.now();
       this.framedPdfs.clear();
+      this.savedPdfs.clear();
       this.asked.clear();
       if (this.navigation) {
         this.navigation.committed = true;
@@ -258,6 +267,11 @@ export class Tab {
       this.settle();
     }
     return this.navigation !== null;
+  }
+
+  /** When the page that is loading now was asked for, or 0. */
+  get navigatingSince(): number {
+    return this.navigating ? this.navigation!.since : 0;
   }
 
   navigated(): Promise<void> {
@@ -641,27 +655,16 @@ export class TabRegistry {
   private readonly tabs = new Map<string, Tab>();
   private readonly byTarget = new Map<string, Tab>();
   private readonly arriving = new Map<string, number>();
-  /** Tabs that Chrome closed again because their address was a file, and what the site answered. */
-  private readonly vanished = new Map<string, Answer | null>();
+  /**
+   * Tabs that Chrome closed again because their address was a file. They vanish before Chrome
+   * reliably tells what the site answered.
+   */
+  private readonly vanished = new Set<string>();
   private readonly onCreated = (target: Target) => {
     this.track(target);
   };
   private readonly onDestroyed = (target: Target) => {
     this.untrack(targetIdOf(target));
-  };
-  /** What the site answered to tabs that are not ready yet. They may vanish before they are. */
-  private readonly early = new Map<string, Answer>();
-  private readonly onAttached: Hook = (session) => {
-    if (this.arriving.size === 0) {
-      return;
-    }
-    // Puppeteer does the same, but too late for a tab that vanishes.
-    void session.send("Network.enable").catch(() => undefined);
-    session.on("Network.responseReceived", (event: Protocol.Network.ResponseReceivedEvent) => {
-      if (event.type === "Document" && event.frameId && this.arriving.has(event.frameId)) {
-        this.early.set(event.frameId, answerOf(event));
-      }
-    });
   };
   private readonly onArriving = ({ targetInfo }: Protocol.Target.TargetCreatedEvent) => {
     const elsewhere =
@@ -679,9 +682,8 @@ export class TabRegistry {
   };
   private readonly onGone = ({ targetId }: Protocol.Target.TargetDestroyedEvent) => {
     if (this.arriving.delete(targetId)) {
-      this.vanished.set(targetId, this.early.get(targetId) ?? null);
+      this.vanished.add(targetId);
     }
-    this.early.delete(targetId);
   };
 
   constructor(
@@ -705,7 +707,6 @@ export class TabRegistry {
     this.connection = connectionOf(browser);
     this.connection?.on("Target.targetCreated", this.onArriving);
     this.connection?.on("Target.targetDestroyed", this.onGone);
-    this.connection?.on(CDPSessionEvent.SessionAttached, this.onAttached);
     void this.learnDefaultContext(browser);
   }
 
@@ -716,9 +717,7 @@ export class TabRegistry {
     }
     this.connection?.off("Target.targetCreated", this.onArriving);
     this.connection?.off("Target.targetDestroyed", this.onGone);
-    this.connection?.off(CDPSessionEvent.SessionAttached, this.onAttached);
     this.arriving.clear();
-    this.early.clear();
     this.vanished.clear();
     this.connection = null;
     for (const tab of this.tabs.values()) {
@@ -768,9 +767,8 @@ export class TabRegistry {
     return this.byTarget.get(targetId);
   }
 
-  /** The answer that a tab vanished with: null if it isn't known, undefined if no tab did. */
-  vanishedWith(targetId: string): Answer | null | undefined {
-    return this.vanished.get(targetId);
+  hasVanished(targetId: string): boolean {
+    return this.vanished.has(targetId);
   }
 
   countVanished(): number {
@@ -840,6 +838,7 @@ export class TabRegistry {
     if (!tab) {
       throw new CommandError("tab_not_found", "The new tab closed before it could be used.");
     }
+    tab.created = true;
     return tab;
   }
 
@@ -897,8 +896,6 @@ export class TabRegistry {
 
   private track(target: Target): Tab | undefined {
     this.arriving.delete(targetIdOf(target));
-    const early = this.early.get(targetIdOf(target)) ?? null;
-    this.early.delete(targetIdOf(target));
     if (
       target.type() !== "page" ||
       target.browserContext() !== this.browser?.defaultBrowserContext()
@@ -927,7 +924,6 @@ export class TabRegistry {
       this.host,
       this.events,
     );
-    tab.answer = early;
     this.tabs.set(tab.id, tab);
     this.byTarget.set(targetId, tab);
     const client = sessionOf(target);
@@ -940,8 +936,8 @@ export class TabRegistry {
     if (!tab) {
       return;
     }
-    if (tab.commits === 0) {
-      this.vanished.set(targetId, tab.answer);
+    if (tab.commits === 0 && !tab.created) {
+      this.vanished.add(targetId);
     }
     tab.close();
     this.byTarget.delete(targetId);

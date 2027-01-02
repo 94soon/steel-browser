@@ -186,6 +186,10 @@ async function embedded(ctx: Context, tab: Tab): Promise<Download | undefined> {
   if (!url) {
     return undefined;
   }
+  const earlier = tab.savedPdfs.get(url);
+  if (earlier && !earlier.replaced) {
+    return earlier;
+  }
   const mark = ctx.active.downloads.mark();
   const started = () => ctx.active.downloads.since(mark)[0];
   if (/^https?:/.test(url)) {
@@ -209,6 +213,7 @@ async function embedded(ctx: Context, tab: Tab): Promise<Download | undefined> {
   if (!download) {
     throw new CommandError("download_failed", "The PDF inside the page could not be saved.");
   }
+  tab.savedPdfs.set(url, download);
   return download;
 }
 

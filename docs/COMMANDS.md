@@ -161,7 +161,7 @@ Password fields, and fields and editable regions that the browser hides with `-w
 
 ## Downloads and PDFs
 
-Chrome downloads a PDF instead of showing it. Once the file is saved, the tab shows it in a viewer of its own, at the address it came from, so `page.url` and the live view are those of the PDF. A link that opens a new tab gets one for its PDF. When the site asks to save the file (`Content-Disposition: attachment` or a `download` link), the page stays as it was, as in any browser.
+Chrome downloads a PDF instead of showing it. Once the file is saved, the tab shows it in a viewer of its own, at the address it came from, so `page.url` and the live view are those of the PDF. A link that opens a new tab always gets one for its PDF. Otherwise, when the site asks to save the file (`Content-Disposition: attachment` or a `download` link), the page stays as it was, as in any browser.
 
 `navigate`, `back`, `forward`, `reload`, `tab new`, and the commands that click or type return `downloads`, a list of `{ "id": "f-1", "file": "bill.pdf" }`, when a download began while they ran. `file` is the name that the site gave it, which may not end in `.pdf`.
 
@@ -172,7 +172,7 @@ Chrome downloads a PDF instead of showing it. Once the file is saved, the tab sh
 
 It fails with `pdf_unreadable` and a `reason`: `password`, `invalid` (not a PDF, or damaged), `too_large`, or `no_page`. When a later download replaced a file of the same name, the earlier id fails with `download_failed` (`replaced`).
 
-- **`password`:** the message names a tab that asks for the password. Let the user type it there. The session then remembers it in memory for this file, and no result contains it.
+- **`password`:** the message names a tab that asks for the password. Let the user type it there. The session then remembers it in memory for this address, and no result contains it.
 - **`too_large`:** the file is over 1 GB, or its pages need over 384 MB of memory. Any website can hand over a small file that unpacks to gigabytes, so the memory limit protects the server.
 
 ## Clicking

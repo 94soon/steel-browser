@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { PdfViewer } from "../pdf/viewer.js";
 import type { Download } from "./downloads.js";
+import type { EngineHost } from "./session.js";
 import { withoutFragment, type Tab, type TabRegistry } from "./tabs.js";
 
 const HEADER_BYTES = 1024;
@@ -21,14 +22,20 @@ export class PdfTabs {
   private readonly views = new Map<Tab, View>();
   private readonly decisions = new WeakMap<Download, Promise<boolean>>();
 
-  /** The PDFs at addresses that only their viewer can answer. */
+  /** What a viewer showed at each address, for going back to it. */
   private readonly addresses = new Map<string, Download>();
 
-  constructor(private readonly tabs: TabRegistry) {}
+  /** What the user typed for each address, so that loading it again doesn't ask again. */
+  private readonly passwords = new Map<string, string>();
+
+  constructor(
+    private readonly tabs: TabRegistry,
+    private readonly host: EngineHost,
+  ) {}
 
   /**
    * Whether the download takes the place of a page, as it would in any browser: the site didn't
-   * ask to save it, and no script or `download` link did.
+   * ask to save it, and no script or `download` link did. A link to a PDF in a new tab always does.
    */
   shows(download: Download): Promise<boolean> {
     const known = this.decisions.get(download);
@@ -43,13 +50,12 @@ export class PdfTabs {
   /** Chrome may report the download before the answer that led to it. */
   private async decide(download: Download): Promise<boolean> {
     for (const until = Date.now() + ANSWER_MS; Date.now() < until; await setTimeout(POLL_MS)) {
-      const vanished = this.tabs.vanishedWith(download.frameId);
-      const answer = vanished ?? this.tabs.byTargetId(download.frameId)?.answer;
+      if (this.tabs.hasVanished(download.frameId)) {
+        return true;
+      }
+      const answer = this.tabs.byTargetId(download.frameId)?.answer;
       if (answer?.url === withoutFragment(download.url)) {
         return answer.pdf && !answer.attachment;
-      }
-      if (vanished !== undefined) {
-        return true;
       }
     }
     return false;
@@ -60,12 +66,14 @@ export class PdfTabs {
     if (!(await this.shows(download)) || !(await isPdf(download.path!))) {
       return;
     }
+    // The scrape and screenshot routes load their page in the same tab.
+    await this.host.quickActionsDone();
     const tab = this.tabs.byTargetId(download.frameId);
     // A tab that somebody closed isn't opened again.
     if (
       tab
-        ? tab.committedAt <= download.startedAt
-        : this.tabs.vanishedWith(download.frameId) !== undefined
+        ? Math.max(tab.committedAt, tab.navigatingSince) <= download.startedAt
+        : this.tabs.hasVanished(download.frameId)
     ) {
       await this.open(download, tab);
     }
@@ -79,20 +87,9 @@ export class PdfTabs {
     return [...this.views.values()].find((view) => view.download === download);
   }
 
-  /** The PDF that only a viewer can show at this address. */
+  /** The PDF that a viewer showed at this address. */
   at(address: string): Download | undefined {
     return this.addresses.get(address);
-  }
-
-  /** Lets the site answer while the tab loads a page, even at the address of the PDF on show. */
-  async letThrough<T>(tab: Tab, load: () => Promise<T>): Promise<T> {
-    const viewer = this.views.get(tab)?.viewer;
-    viewer?.letThrough(true);
-    try {
-      return await load();
-    } finally {
-      viewer?.letThrough(false);
-    }
   }
 
   /** Opens a tab for it if none is given. `again` goes to an address that showed it before. */
@@ -103,6 +100,7 @@ export class PdfTabs {
   ): Promise<View> {
     const place = tab ?? (await this.tabs.create());
     await this.close(place);
+    download.password ??= this.passwords.get(download.url);
     try {
       const viewer = await PdfViewer.open(
         await place.navigable(),
@@ -116,6 +114,7 @@ export class PdfTabs {
         {
           unlocked: (password) => {
             download.password = password;
+            this.passwords.set(download.url, password);
           },
           closed: () => {
             if (this.views.get(place)?.download === download) {
@@ -125,9 +124,7 @@ export class PdfTabs {
         },
         again?.go,
       );
-      if (viewer.invented) {
-        this.addresses.set(viewer.address, download);
-      }
+      this.addresses.set(viewer.address, download);
       const view = { tab: place, download, viewer };
       this.views.set(place, view);
       return view;

@@ -23,10 +23,15 @@ const LINKS = `<!doctype html><title>Links</title>
   <a href="/bill.pdf">Bill</a>
   <a href="/attached.pdf">Attached</a>
   <a href="/bill.pdf" target="_blank">Bill in a new tab</a>
-  <a href="/attached.pdf" target="_blank">Attached in a new tab</a>
   <a href="/late.pdf" target="_blank">Late</a>`;
 
 const PASSWORD = "k7-open-sesame";
+
+/** Pretends to be the viewer. */
+const SIGN_IN = `<title>Sign in</title><script>
+  const given = [];
+  const pdfViewer = { ready: Promise.resolve(), locked: true, unlock: (it) => given.push(it) };
+</script>`;
 
 const EMBEDS_BLOB = `<!doctype html><script type="module">
   const file = await (await fetch("/bill.pdf")).blob();
@@ -44,6 +49,7 @@ describe("downloads", () => {
   let engine: CommandEngine;
   /** What /bill.pdf says. */
   let bill: string;
+  let signedOut: boolean;
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -59,6 +65,9 @@ describe("downloads", () => {
             "content-disposition": "attachment",
           });
         case "/locked.pdf":
+          if (signedOut) {
+            return send("text/html", SIGN_IN);
+          }
           return send("application/pdf", pdf([["Salary"]], { password: PASSWORD }));
         case "/embeds":
           return send("text/html", '<h1>Order</h1><iframe src="/papers/1706.03762"></iframe>');
@@ -118,6 +127,7 @@ describe("downloads", () => {
 
   beforeEach(async () => {
     bill = "Total 1,234";
+    signedOut = false;
     const previous = await browser.pages();
     await browser.newPage();
     await Promise.all(previous.map((page) => page.close()));
@@ -218,14 +228,9 @@ describe("downloads", () => {
     expect((await browser.pages()).map((page) => page.url())).toEqual([`${base}/`]);
   });
 
-  test("a PDF in a new tab gets a tab, unless the site wants it saved", async () => {
-    const [, bill, attached] = await run(...[open("/"), click("Bill in a new tab")], {
-      ...click("Attached in a new tab"),
-      tab: "t1",
-    });
+  test("a PDF in a new tab gets a tab, and each tab is read on its own", async () => {
+    const [, , bill] = await run(open("/"), click("Attached"), click("Bill in a new tab"));
     const [tab] = bill!.opened as string[];
-    expect(attached).toMatchObject({ ok: true, downloads: [{ file: "attached.pdf" }] });
-    expect(attached!.opened).toBeUndefined();
     const [shown, other] = await run(read({ tab }), read({ tab: "t1" }));
     expect(shown!.value).toContain("Total 1,234");
     expect(other!.value).toContain("Attached");
@@ -247,14 +252,30 @@ describe("downloads", () => {
     expect(kept).toMatchObject({ ok: true });
   });
 
+  test("a page that takes the address of a PDF gets neither its place nor its password", async () => {
+    await run(open("/locked.pdf"));
+    const [page] = await browser.pages();
+    await page!.type("input", PASSWORD);
+    await page!.keyboard.press("Enter");
+    await page!.waitForSelector("canvas");
+    signedOut = true;
+    await run({ command: "reload" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await page!.evaluate("document.title")).toBe("Sign in");
+    expect(await page!.evaluate("given")).toEqual([]);
+  });
+
   test("goes back to a PDF that only the page had", async () => {
     await run(open("/embeds-blob"), { command: "wait", ms: 300 });
     const [page] = await browser.pages();
     await page!.evaluate(`location.href = document.querySelector("embed").src`);
     await page!.waitForSelector("canvas");
     const shown = page!.url();
-    const [, back, text] = await run(open("/"), { command: "back" }, read());
+    await run(open("/"));
+    const before = await page!.evaluate("history.length");
+    const [back, text] = await run({ command: "back" }, read());
     expect(back).toMatchObject({ ok: true, url: shown });
+    expect(await page!.evaluate("history.length")).toBe(before);
     expect(text!.value).toContain("Total 1,234");
   });
 
@@ -288,7 +309,7 @@ describe("downloads", () => {
     await page!.waitForSelector("canvas");
     await page!.reload();
     await page!.waitForSelector("canvas");
-    const results = await run(read(), open("/"), read({ picture: true, file: "f-1" }));
+    const results = await run(read(), open("/"), read({ picture: true, file: "f-2" }));
     expect(results).toMatchObject([{ value: "[Page 1]\nSalary" }, { ok: true }, { ok: true }]);
     expect(JSON.stringify(results)).not.toContain(PASSWORD);
   });

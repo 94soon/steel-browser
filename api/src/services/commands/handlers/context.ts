@@ -278,10 +278,8 @@ export interface Arrival {
 export async function goto(ctx: Context, tab: Tab, url: string): Promise<Arrival> {
   const page = await tab.navigable();
   touch(ctx);
-  return ctx.active.pdfs.letThrough(tab, () =>
-    arriveOrDownload(ctx, tab, url, () =>
-      page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
-    ),
+  return arriveOrDownload(ctx, tab, url, () =>
+    page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
   );
 }
 

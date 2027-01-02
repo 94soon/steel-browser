@@ -96,12 +96,17 @@
   });
 
   let typed;
-  let unlock;
+  let asked = false;
   let locked = false;
   const showing = Promise.withResolvers();
   // Chrome draws nothing in a tab that is behind another one.
   setTimeout(showing.resolve, 3000);
-  loading.onPassword = (answer, reason) => {
+  loading.onPassword = async (answer, reason) => {
+    if (!asked) {
+      asked = true;
+      const known = await (await fetch(`${base}password`)).json();
+      if (known !== null) return answer(known);
+    }
     const retry = reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;
     main.innerHTML = `<form><p></p><label>Password <input type="password" autocomplete="off"></label>
       <button>Open</button></form>`;
@@ -115,7 +120,6 @@
       typed = input.value;
       answer(typed);
     };
-    unlock = answer;
     locked = true;
     showing.resolve();
   };
@@ -139,7 +143,6 @@
     get locked() {
       return locked;
     },
-    unlock: (password) => void unlock(password),
     /** A page as a WebP of at most `maxLength` characters of base64. */
     async picture(number, side, maxLength) {
       const { numPages } = await loading.promise;
@@ -161,16 +164,27 @@
       locked = false;
       main.replaceChildren();
       const pages = document_.numPages;
-      const first = (await document_.getPage(1)).getViewport({ scale: 1 });
+      const first = await document_.getPage(1).then(
+        (page) => page.getViewport({ scale: 1 }),
+        () => ({ width: 612, height: 792 }),
+      );
       const shown = new IntersectionObserver(
         (entries) => {
           for (const { isIntersecting, target } of entries) {
-            if (!isIntersecting || target.drawn) continue;
+            if (!isIntersecting) {
+              // A long PDF would fill the memory with the pages that were seen.
+              if (target.drawn) target.width = target.height = 1;
+              target.drawn = false;
+              continue;
+            }
+            if (target.drawn) continue;
             target.drawn = true;
             const width = target.clientWidth * devicePixelRatio;
             draw(Number(target.dataset.page), width, width * 4)
               .then(
                 (canvas) => {
+                  if (!target.drawn) return;
+                  target.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
                   target.width = canvas.width;
                   target.height = canvas.height;
                   target.getContext("2d").drawImage(canvas, 0, 0);
@@ -184,8 +198,8 @@
       );
       for (let number = 1; number <= pages; number++) {
         const canvas = document.createElement("canvas");
-        canvas.width = 1000;
-        canvas.height = Math.round((1000 * first.height) / first.width);
+        canvas.width = canvas.height = 1;
+        canvas.style.aspectRatio = `${first.width} / ${first.height}`;
         canvas.dataset.page = number;
         canvas.setAttribute("role", "img");
         canvas.setAttribute("aria-label", `Page ${number} of ${pages}`);
