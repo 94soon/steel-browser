@@ -3,7 +3,12 @@ import { BrowserEventType } from "../../../types/index.js";
 import { BrowserLogger } from "./browser-logger.js";
 import { attachNetworkEvents } from "./network-events.js";
 import type { AttachNetworkEventsOptions } from "./network-events.js";
-import { extractTargetId, formatLocation, serializeRemoteObject } from "./utils.js";
+import {
+  extractTargetId,
+  describeException,
+  formatLocation,
+  serializeRemoteObject,
+} from "./utils.js";
 
 export interface AttachWorkerEventsOptions extends AttachNetworkEventsOptions {
   captureNetwork?: boolean;
@@ -36,13 +41,12 @@ export function attachWorkerEvents(
   });
 
   session.on("Runtime.exceptionThrown", (event: Protocol.Runtime.ExceptionThrownEvent) => {
-    const desc = event.exceptionDetails.exception?.description ?? event.exceptionDetails.text;
     logger.record({
       type: BrowserEventType.PageError,
       timestamp: new Date().toISOString(),
       pageId: targetId,
       targetType,
-      error: { message: desc },
+      error: describeException(event.exceptionDetails),
     });
   });
 }

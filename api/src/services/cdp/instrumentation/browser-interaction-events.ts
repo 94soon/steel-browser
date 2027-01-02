@@ -5,6 +5,7 @@ import { createBrowserInteractionScript } from "./browser-interaction-script.js"
 import {
   BROWSER_INTERACTION_SOURCE,
   sanitizeInteractionPayload,
+  TYPED_TEXT_SOURCE,
   toRecord,
 } from "./browser-interaction-sanitize.js";
 
@@ -52,6 +53,10 @@ export async function attachBrowserInteractionEvents(
     }
 
     const payload = toRecord(parsed);
+    if (payload?.source === TYPED_TEXT_SOURCE && typeof payload.text === "string") {
+      logger.errors?.addTyped(payload.text, payload.sensitive === true);
+      return;
+    }
     if (payload?.source !== BROWSER_INTERACTION_SOURCE) return;
 
     const interaction = sanitizeInteractionPayload(payload);

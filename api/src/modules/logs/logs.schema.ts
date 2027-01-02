@@ -10,6 +10,10 @@ export const LogQuerySchema = z.object({
   offset: z.number().int().min(0).optional().default(0),
 });
 
+export const RecentErrorsSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional().default(20),
+});
+
 export const LogStatsSchema = z.object({
   totalEvents: z.number(),
   oldestEvent: z.string().datetime().nullable(),
@@ -28,12 +32,14 @@ export const ExportLogsSchema = z.object({
 });
 
 export type LogQueryInput = z.infer<typeof LogQuerySchema>;
+export type RecentErrorsInput = z.infer<typeof RecentErrorsSchema>;
 export type LogStatsOutput = z.infer<typeof LogStatsSchema>;
 export type LogQueryResultOutput = z.infer<typeof LogQueryResultSchema>;
 export type ExportLogsInput = z.infer<typeof ExportLogsSchema>;
 
 export const loggingSchemas = {
   LogQuerySchema,
+  RecentErrorsSchema,
   LogStatsSchema,
   LogQueryResultSchema,
   ExportLogsSchema,

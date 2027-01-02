@@ -1,11 +1,15 @@
+import { MAX_MESSAGE } from "./redact.js";
 import {
   BROWSER_INTERACTION_SOURCE,
   MAX_BROWSER_INTERACTION_TEXT_LENGTH,
+  TYPED_TEXT_SOURCE,
 } from "./browser-interaction-sanitize.js";
 
 export interface BrowserInteractionLoggerOptions {
   bindingName: string;
   source: string;
+  typedTextSource: string;
+  maxTypedLength: number;
   maxTextLength: number;
   maxScriptedEventsPerSecond: number;
 }
@@ -13,7 +17,8 @@ export interface BrowserInteractionLoggerOptions {
 export const MAX_SCRIPTED_EVENTS_PER_SECOND = 20;
 
 export function installBrowserInteractionLogger(options: BrowserInteractionLoggerOptions): void {
-  const { bindingName, source, maxTextLength, maxScriptedEventsPerSecond } = options;
+  const { bindingName, source, typedTextSource, maxTypedLength } = options;
+  const { maxTextLength, maxScriptedEventsPerSecond } = options;
   const steelWindow = window as unknown as Window & {
     __steelBrowserInteractionInstalled?: boolean;
     [key: string]: unknown;
@@ -500,6 +505,36 @@ export function installBrowserInteractionLogger(options: BrowserInteractionLogge
     { capture: true, passive: true },
   );
 
+  const typedText = (field: unknown) => {
+    if (field instanceof HTMLInputElement) {
+      const chosen = ["checkbox", "radio", "range", "color", "file", "button", "submit", "reset"];
+      return chosen.includes(field.type) ? "" : field.value;
+    }
+    if (field instanceof HTMLTextAreaElement) return field.value;
+    if (!(field instanceof HTMLElement)) return "";
+    const texts: string[] = [];
+    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) texts.push(walker.currentNode.textContent || "");
+    return texts.join("\n");
+  };
+
+  // On the window and before the page's own scripts, so the text is known before they can log it.
+  // Inside a shadow root, event.target is only its host.
+  const lastTyped = new WeakMap<object, string>();
+  for (const type of ["input", "change"]) {
+    window.addEventListener(
+      type,
+      (event) => {
+        const field = event.composedPath()[0];
+        const text = typedText(field).slice(0, maxTypedLength);
+        if (!text || lastTyped.get(field) === text) return;
+        lastTyped.set(field, text);
+        emitPayload({ source: typedTextSource, text, sensitive: isSensitiveField(field) });
+      },
+      { capture: true, passive: true },
+    );
+  }
+
   // Per-event emission. Sink-side collapse (logging.utils:collapseActivities)
   // merges consecutive input/change events on the same target into the latest
   // value, so source-level debouncing is unnecessary and only loses precision.
@@ -574,6 +609,8 @@ export function createBrowserInteractionScript(bindingName: string): string {
     {
       bindingName,
       source: BROWSER_INTERACTION_SOURCE,
+      typedTextSource: TYPED_TEXT_SOURCE,
+      maxTypedLength: MAX_MESSAGE,
       maxTextLength: MAX_BROWSER_INTERACTION_TEXT_LENGTH,
       maxScriptedEventsPerSecond: MAX_SCRIPTED_EVENTS_PER_SECOND,
     },

@@ -14,6 +14,7 @@ import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
 import { shuttingDown, type SessionManager } from "../sessions.js";
 import { describeExecution, runCommands, type CommandRequest, type Execution } from "./commands.js";
+import { MAX_ERRORS, reportErrors } from "./errors-report.js";
 import { LiveFrames } from "./live-frames.js";
 
 const VIEW_URI = "ui://steel-manager/live-view.html";
@@ -391,6 +392,27 @@ export class BrowserTools {
       }),
     );
 
+    server.registerTool(
+      "read_errors",
+      {
+        title: "Read errors",
+        description:
+          "Returns the newest console errors and failed requests of all tabs in this browser. Use it when a page looks broken or a step has no effect. Secrets, typed text and bodies are left out.",
+        inputSchema: z.object({
+          browser_key: browserKey,
+          limit: z.number().int().min(1).max(MAX_ERRORS).default(20),
+        }),
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      guard("read_errors", async (args: { browser_key: string; limit: number }) =>
+        answer(
+          await this.use(principal, args.browser_key, (endpoints) =>
+            reportErrors(endpoints, args.limit),
+          ),
+        ),
+      ),
+    );
+
     if (allowScripts) {
       server.registerTool(
         "run_script",
@@ -453,17 +475,29 @@ export class BrowserTools {
     return server;
   }
 
-  private async run(principal: Principal, key: string, request: CommandRequest) {
+  private run(principal: Principal, key: string, request: CommandRequest) {
+    return this.use(principal, key, async (endpoints, sessionId) => {
+      const execution = await runCommands(endpoints.api, sessionId, request);
+      if (execution.page) this.lastUrl.set(endpoints, execution.page.url);
+      return execution;
+    });
+  }
+
+  /** Lets a call use the browser of a key. Its result is dropped if the key stops working. */
+  private async use<Result>(
+    principal: Principal,
+    key: string,
+    call: (endpoints: BrowserEndpoints, sessionId: string) => Promise<Result>,
+  ): Promise<Result> {
     const { sessions } = this.options;
     const session = sessions.byKey(principal, key);
     const endpoints = sessions.liveEndpoints(session);
     sessions.touch(session, actor(principal));
-    const execution = await runCommands(endpoints.api, session.id, request);
+    const result = await call(endpoints, session.id);
     // Steps can take minutes, and the access may have been turned off since.
     sessions.byKey(principal, key);
     sessions.touch(session, actor(principal));
-    if (execution.page) this.lastUrl.set(endpoints, execution.page.url);
-    return execution;
+    return result;
   }
 
   /** Watching doesn't count as use. Otherwise a chat left open would keep its browser open. */
