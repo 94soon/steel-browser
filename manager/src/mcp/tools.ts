@@ -163,6 +163,16 @@ function report(execution: Execution, offset?: number): CallToolResult {
   return result;
 }
 
+/** A browser that stayed open through an update doesn't know newer commands. */
+const pdfError = (error: unknown) =>
+  error instanceof ApiError && error.code === "invalid_request"
+    ? new ApiError(
+        409,
+        "browser_outdated",
+        "This browser was opened before the server learned to do this with PDFs. Call open_browser and open the PDF there.",
+      )
+    : error;
+
 export interface BrowserToolsOptions {
   sessions: SessionManager;
   log: FastifyBaseLogger;
@@ -384,7 +394,7 @@ export class BrowserTools {
       {
         title: "Read the page",
         description:
-          "Returns the page as it is now. Choose controls to see its text with the refs you need to act on it, text to read an article as Markdown, or tabs to list the open tabs. Choose pdf to read a PDF. The browser downloads PDFs instead of showing them, so first navigate to one or click its link.",
+          "Returns the page as it is now. Choose controls to see its text with the refs you need to act on it, text to read an article as Markdown, or tabs to list the open tabs. Choose pdf to read the text of a PDF that you opened or that the page embeds. It writes x^{2} and x_{i} for raised and lowered text, and | between table cells. For formulas, complex tables, figures and scans, use screenshot with pdf_page.",
         inputSchema: z.object({
           browser_key: browserKey,
           as: z.enum(["controls", "text", "tabs", "pdf"]).default("controls"),
@@ -400,7 +410,9 @@ export class BrowserTools {
             .string()
             .regex(/^f-\d+$/)
             .optional()
-            .describe("With pdf: such as f-1. Leave out for the newest download."),
+            .describe(
+              "With pdf: such as f-1. Leave out for the PDF in the tab, or the newest one.",
+            ),
           tab,
         }),
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -425,17 +437,11 @@ export class BrowserTools {
               file: args.file,
               page: args.pdf_page,
               maxChars: MAX_TEXT,
+              tab: args.tab,
             },
           }[args.as];
           const execution = await run(args.browser_key, { commands: [command] }).catch((error) => {
-            // A browser that stayed open through an update doesn't know newer commands.
-            throw args.as === "pdf" && error instanceof ApiError && error.code === "invalid_request"
-              ? new ApiError(
-                  409,
-                  "browser_outdated",
-                  "This browser was opened before the server learned to read PDFs. Call open_browser and open the PDF there.",
-                )
-              : error;
+            throw args.as === "pdf" ? pdfError(error) : error;
           });
           return report(execution, args.offset);
         },
@@ -447,34 +453,71 @@ export class BrowserTools {
       {
         title: "Take a screenshot",
         description:
-          "Returns a picture of the visible part of the page. Use it for layout, images or maps. read_page is better for text and controls.",
+          "Returns a picture of the visible part of the page, or with pdf_page of a whole page of a PDF. Use it for layout, images, maps, formulas or scans. read_page is better for text and controls.",
         inputSchema: z.object({
           browser_key: browserKey,
           target: target.optional().describe("Only this element."),
+          pdf_page: z.number().int().min(1).optional().describe("This page of a PDF instead."),
+          file: z
+            .string()
+            .regex(/^f-\d+$/)
+            .optional()
+            .describe("With pdf_page: such as f-1. Leave out for the PDF in the tab."),
           tab,
         }),
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
-      guard("screenshot", async (args: { browser_key: string; target?: string; tab?: string }) => {
-        for (const quality of [70, 40, 15]) {
-          const execution = await run(args.browser_key, {
-            commands: [
-              {
-                command: "screenshot",
-                format: "jpeg",
-                quality,
-                target: args.target,
-                tab: args.tab,
+      guard(
+        "screenshot",
+        async (args: {
+          browser_key: string;
+          target?: string;
+          pdf_page?: number;
+          file?: string;
+          tab?: string;
+        }) => {
+          if (args.pdf_page !== undefined || args.file) {
+            const command = {
+              command: "read_pdf",
+              picture: true,
+              page: args.pdf_page,
+              file: args.file,
+              tab: args.tab,
+            };
+            const execution = await run(args.browser_key, { commands: [command] }).catch(
+              (error) => {
+                throw pdfError(error);
               },
-            ],
-          });
-          const { data } = execution.results[0] ?? {};
-          if (!data) return report(execution);
-          if (data.length > MAX_IMAGE && quality > 15) continue;
-          return { content: [{ type: "image", data, mimeType: "image/jpeg" }] };
-        }
-        throw new Error("unreachable");
-      }),
+            );
+            const { data, download, firstPage, pages } = execution.results[0] ?? {};
+            if (!data) return report(execution);
+            return {
+              content: [
+                { type: "image", data, mimeType: "image/webp" },
+                { type: "text", text: `This is page ${firstPage} of ${pages} of ${download}.` },
+              ],
+            };
+          }
+          for (const quality of [70, 40, 15]) {
+            const execution = await run(args.browser_key, {
+              commands: [
+                {
+                  command: "screenshot",
+                  format: "jpeg",
+                  quality,
+                  target: args.target,
+                  tab: args.tab,
+                },
+              ],
+            });
+            const { data } = execution.results[0] ?? {};
+            if (!data) return report(execution);
+            if (data.length > MAX_IMAGE && quality > 15) continue;
+            return { content: [{ type: "image", data, mimeType: "image/jpeg" }] };
+          }
+          throw new Error("unreachable");
+        },
+      ),
     );
 
     server.registerTool(

@@ -64,13 +64,14 @@ const visited = {
   navigated: z.boolean().optional().describe("False when there was no history entry."),
   url: z.string().optional(),
   loading,
+  downloads,
 };
 
 const RESULT_FIELDS = {
   navigate: { url: z.string().optional(), loading, downloads },
   back: visited,
   forward: visited,
-  reload: { url: z.string().optional(), loading },
+  reload: { url: z.string().optional(), loading, downloads },
   snapshot: { snapshotId: z.string().optional(), snapshot: z.string().optional() },
   click: interrupts,
   hover: { dialog: interrupts.dialog },
@@ -148,6 +149,8 @@ const RESULT_FIELDS = {
     firstPage: z.number().int().optional(),
     lastPage: z.number().int().optional().describe("The last page in value. Go on with the next."),
     hasText: z.boolean().optional().describe("False when these pages are only pictures."),
+    format: z.literal("webp").optional(),
+    data: z.string().optional().describe("With picture: the page in base64."),
   },
   scroll: {
     moved: z.boolean().optional(),

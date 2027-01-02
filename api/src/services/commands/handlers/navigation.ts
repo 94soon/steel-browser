@@ -1,16 +1,19 @@
 import type { Page, Protocol } from "puppeteer-core";
 import type { Command } from "../commands.js";
+import { CommandError } from "../errors.js";
 import { checkUrl } from "../policy.js";
 import type { CommandResult } from "../records.js";
 import { errorInfo } from "../results.js";
 import { clientOf, type Tab } from "../tabs.js";
 import {
   arrive,
+  arriveOrDownload,
   crashedTab,
   dialogNote,
   ending,
   goto,
   halted,
+  load,
   navigationDone,
   sleep,
   tabFor,
@@ -75,6 +78,9 @@ export async function navigate(
   return { ok: true, effect: "applied", ...(await goto(ctx, tab, url)) };
 }
 
+/** Whether a site can answer the address, unlike that of a file that a page made. */
+const isWeb = (url: string) => /^https?:/.test(url);
+
 export async function history(
   ctx: Context,
   tabId: string | undefined,
@@ -91,7 +97,7 @@ export async function history(
   checkUrl(entry.url);
   const inFrame = entry.url === entries[currentIndex]?.url;
   touch(ctx);
-  const arrived = await arrive(ctx, tab, entry.url, () =>
+  const go = () =>
     Promise.all([
       page
         .waitForNavigation({
@@ -104,9 +110,21 @@ export async function history(
           }
         }),
       session.send("Page.navigateToHistoryEntry", { entryId: entry.id }),
-    ]),
-  );
-  return { ok: true, effect: "applied", navigated: true, url: page.url(), ...arrived };
+    ]);
+  const pdf = ctx.active.pdfs.at(entry.url);
+  if (pdf && !pdf.replaced) {
+    await load(ctx, tab, ctx.active.pdfs.open(pdf, tab, { address: entry.url, go }));
+    return { ok: true, effect: "applied", navigated: true, url: entry.url };
+  }
+  if (pdf && !isWeb(pdf.url)) {
+    throw new CommandError(
+      "download_failed",
+      `A later download with the same name replaced ${pdf.id}. Open it again.`,
+      "replaced",
+    );
+  }
+  const arrived = await arriveOrDownload(ctx, tab, entry.url, go);
+  return { ok: true, effect: "applied", navigated: true, ...arrived };
 }
 
 export async function reload(ctx: Context, tabId: string | undefined): Promise<CommandResult> {
@@ -116,10 +134,14 @@ export async function reload(ctx: Context, tabId: string | undefined): Promise<C
   const url = entries[currentIndex]?.url || page.url();
   checkUrl(url);
   touch(ctx);
-  const arrived = await arrive(ctx, tab, url, () =>
-    page.reload({ waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
-  );
-  return { ok: true, effect: "applied", url: page.url(), ...arrived };
+  const again = () => page.reload({ waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs });
+  const pdf = ctx.active.pdfs.at(url);
+  // No site can answer an address that a viewer made up, so the viewer does.
+  const arrived =
+    pdf && !isWeb(pdf.url)
+      ? { url, ...(await arrive(ctx, tab, url, again)) }
+      : await arriveOrDownload(ctx, tab, url, again);
+  return { ok: true, effect: "applied", ...arrived };
 }
 
 async function historyOf(

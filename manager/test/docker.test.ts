@@ -242,8 +242,12 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     await expect
       .poll(async () => (await tool("navigate", bill)).content[0].text, { timeout: 15_000 })
       .toContain('read_page as "pdf"');
+    // The live view shows it too.
+    expect((await frame()).url).toBe(bill.url);
     const text = (await tool("read_page", { browser_key: key, as: "pdf" })).content[0].text;
     expect(text).toContain("[Page 1]\nTotal 1,234");
+    const picture = await tool("screenshot", { browser_key: key, pdf_page: 1, tab: "t2" });
+    expect(picture.content[0].mimeType, picture.content[0].text).toBe("image/webp");
 
     // A person takes over, and the AI starts again from the page they left.
     const look = { browser_key: key, as: "tabs" };

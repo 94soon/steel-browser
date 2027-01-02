@@ -161,11 +161,17 @@ const HINTS: Record<string, string> = {
   element_not_found: "Call read_page to see what is on the page now.",
   not_actionable: "Something else may be in the way. Call read_page or screenshot to see it.",
   dialog_pending: 'Answer the open dialog with a step such as {"do":"dialog","action":"accept"}.',
-  pdf_unreadable:
-    "No tool can read this file. Tell the user why. Never ask for the password of a PDF in the chat.",
+  pdf_unreadable: "No tool can read this file. Tell the user why.",
   hidden_from_ai:
     "The user typed something here that stays hidden from you. Use read_page, or ask the user to look.",
   tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
+};
+
+/** For reasons that need something else than their code's hint. */
+const REASON_HINTS: Record<string, string> = {
+  password:
+    'Ask the user to press "Take control" in the live view, type the password into that tab, and press "Hand back to AI". Then read the PDF again. Never ask for the password in the chat.',
+  no_page: "",
 };
 
 /** For the AI. Each goes on with what it should do. */
@@ -214,7 +220,9 @@ function describePages(result: CommandResult, offset: number): string {
   const { download, value, pages, firstPage, lastPage, hasText } = result;
   const facts = [`These are pages ${firstPage} to ${lastPage} of ${pages} of ${download}.`];
   if (!hasText) {
-    facts.push("They have no text, so they are probably scans. No tool can read those.");
+    facts.push(
+      `They have no text, so they are probably scans. Look at them with screenshot, file "${download}", pdf_page ${firstPage}.`,
+    );
   }
   if (String(value).length > offset + MAX_TEXT) {
     facts.push("The page is long. Its end says how to read the rest of it.");
@@ -237,14 +245,14 @@ export function describeExecution(execution: Execution, offset = 0): string {
       // Error messages can quote the page.
       content.push(`${step} failed. ${result.error ? reason(result.error) : ""}`);
       facts.push(`${step} failed, and the steps after it did not run.`);
-      const hint = HINTS[result.error?.code ?? ""];
-      // The file is fine when only the page doesn't exist.
-      if (hint && result.error?.reason !== "no_page") facts.push(hint);
+      const { code = "", reason: why = "" } = result.error ?? {};
+      const hint = (code === "pdf_unreadable" ? REASON_HINTS[why] : undefined) ?? HINTS[code];
+      if (hint) facts.push(hint);
     }
     if (result.opened?.length) facts.push(`${step} opened tab ${result.opened.join(", ")}.`);
     for (const { id, file } of result.downloads ?? []) {
       facts.push(
-        `${step} downloaded a file, ${id}, and the page stayed as it was. If it is a PDF, read it with read_page as "pdf". No tool can read other files.`,
+        `${step} downloaded a file, ${id}. If it is a PDF, read it with read_page as "pdf", and see a page of it with screenshot and pdf_page. No tool can read other files.`,
       );
       // The site chose the name.
       content.push(`Name of ${id}: ${file}`);

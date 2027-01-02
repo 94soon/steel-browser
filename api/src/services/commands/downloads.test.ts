@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,8 +22,23 @@ interface Result {
 const LINKS = `<!doctype html><title>Links</title>
   <a href="/report">Get report</a>
   <a href="/bill.pdf">Bill</a>
+  <a href="/attached.pdf">Attached</a>
   <a href="/bill.pdf" target="_blank">Bill in a new tab</a>
   <a href="/late.pdf" target="_blank">Late</a>`;
+
+const PASSWORD = "k7-open-sesame";
+
+/** Pretends to be the viewer. */
+const SIGN_IN = `<title>Sign in</title><script>
+  const given = [];
+  const pdfViewer = { ready: Promise.resolve(), locked: true, unlock: (it) => given.push(it) };
+</script>`;
+
+const EMBEDS_BLOB = `<!doctype html><script type="module">
+  const file = await (await fetch("/bill.pdf")).blob();
+  document.body.innerHTML = '<embed type="application/pdf">';
+  document.querySelector("embed").src = URL.createObjectURL(file);
+</script>`;
 
 describe("downloads", () => {
   let server: Server;
@@ -34,6 +50,7 @@ describe("downloads", () => {
   let engine: CommandEngine;
   /** What /bill.pdf says. */
   let bill: string;
+  let signedOut: boolean;
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -44,6 +61,23 @@ describe("downloads", () => {
           return send("text/html", LINKS);
         case "/bill.pdf":
           return send("application/pdf", pdf([[bill], ["Page two"]]));
+        case "/attached.pdf":
+          return send("application/pdf", pdf([["Attached"]]), {
+            "content-disposition": "attachment",
+          });
+        case "/locked.pdf":
+          if (signedOut) {
+            return send("text/html", SIGN_IN);
+          }
+          return send("application/pdf", pdf([["Salary"]], { password: PASSWORD }));
+        case "/embeds":
+          return send("text/html", '<h1>Order</h1><iframe src="/papers/1706.03762"></iframe>');
+        case "/moved":
+          return response.writeHead(302, { location: "/papers/1706.03762" }).end();
+        case "/embeds-moved":
+          return send("text/html", '<iframe src="/moved"></iframe>');
+        case "/embeds-blob":
+          return send("text/html", EMBEDS_BLOB);
         case "/papers/1706.03762":
           // Like arXiv, the address doesn't say that it is a PDF.
           return send("application/pdf", pdf([["Attention"]]));
@@ -94,21 +128,27 @@ describe("downloads", () => {
 
   beforeEach(async () => {
     bill = "Total 1,234";
+    signedOut = false;
     const previous = await browser.pages();
     await browser.newPage();
     await Promise.all(previous.map((page) => page.close()));
-    engine = new CommandEngine({
+    engine = create(events);
+  });
+
+  function create(session: CDPSession) {
+    const created = new CommandEngine({
       browser: () => browser,
       waitForPageSetup: async () => undefined,
       endSession: async () => undefined,
       filesRoot: () => downloads,
-      downloadEvents: () => events,
+      downloadEvents: () => session,
       released: () => false,
       quickActionsDone: async () => undefined,
     });
-    engine.prepare(SESSION);
-    engine.browserReady();
-  });
+    created.prepare(SESSION);
+    created.browserReady();
+    return created;
+  }
 
   afterEach(() => engine.sessionEnded());
 
@@ -138,10 +178,10 @@ describe("downloads", () => {
     expect(second).toMatchObject({ ok: true, file: "report.txt" });
   });
 
-  test("navigate to a PDF succeeds, keeps the page, and the text can be read", async () => {
+  test("navigate to a PDF shows it at its address, and the text can be read", async () => {
     const [, opened, text] = await run(open("/"), open("/papers/1706.03762"), read());
     const [download] = opened!.downloads!;
-    expect(opened).toMatchObject({ ok: true, url: `${base}/` });
+    expect(opened).toMatchObject({ ok: true, url: `${base}/papers/1706.03762` });
     // Chrome leaves the name as it is, so it doesn't tell that this is a PDF.
     expect(download!.file).toBe("1706.03762");
     expect(text).toMatchObject({
@@ -170,6 +210,141 @@ describe("downloads", () => {
         value: "[Page 2]\nPage two",
       });
     }
+  });
+
+  test("a shown PDF has its pages drawn, and can do nothing to the site", async () => {
+    const [, , back, forward, seen] = await run(
+      ...[open("/"), open("/bill.pdf"), { command: "back" }, { command: "forward" }],
+      { command: "snapshot" },
+    );
+    expect(back).toMatchObject({ ok: true, url: `${base}/` });
+    expect(forward).toMatchObject({ ok: true, url: `${base}/bill.pdf` });
+    expect(seen!.snapshot).toContain("Page 2 of 2");
+    const [page] = await browser.pages();
+    expect(await page!.evaluate("origin")).toBe("null");
+    expect(await page!.evaluate(`fetch("/").then(() => "reached", () => "blocked")`)).toBe(
+      "blocked",
+    );
+    // Going back to it must not keep the tab from the site's other pages.
+    expect((await run(open("/")))[0]).toMatchObject({ ok: true, url: `${base}/` });
+  });
+
+  test("a click waits for a download that Chrome reports late", async () => {
+    const late = new EventEmitter();
+    const names = ["Browser.downloadWillBegin", "Browser.downloadProgress"] as const;
+    for (const name of names) {
+      events.on(name, (event) => setTimeout(() => late.emit(name, event), 200));
+    }
+    engine.sessionEnded();
+    engine = create(late as unknown as CDPSession);
+    const [, clicked] = await run(open("/"), click("Bill"));
+    expect(clicked).toMatchObject({ ok: true, downloads: [{ file: "bill.pdf" }] });
+    names.forEach((name) => events.removeAllListeners(name));
+  });
+
+  test("a PDF that the site wants saved leaves the page as it is", async () => {
+    const [, clicked, text] = await run(open("/"), click("Attached"), read());
+    expect(clicked).toMatchObject({ ok: true, downloads: [{ file: "attached.pdf" }] });
+    expect(text).toMatchObject({ value: "[Page 1]\nAttached" });
+    expect((await browser.pages()).map((page) => page.url())).toEqual([`${base}/`]);
+  });
+
+  test("a PDF in a new tab gets a tab, and each tab is read on its own", async () => {
+    const [, , bill] = await run(open("/"), click("Attached"), click("Bill in a new tab"));
+    const [tab] = bill!.opened as string[];
+    const [shown, other] = await run(read({ tab }), read({ tab: "t1" }));
+    expect(shown!.value).toContain("Total 1,234");
+    expect(other!.value).toContain("Attached");
+  });
+
+  test("the site answers again for a PDF on show, which stays if nothing replaces it", async () => {
+    await run(open("/bill.pdf#page=2"));
+    bill = "Total 5,678";
+    const [reloaded, newer, , kept] = await run(
+      ...[
+        { command: "reload" },
+        read(),
+        open("/attached.pdf"),
+        read({ picture: true, file: "f-2" }),
+      ],
+    );
+    expect(reloaded).toMatchObject({ url: `${base}/bill.pdf`, downloads: [{ id: "f-2" }] });
+    expect(newer!.value).toContain("Total 5,678");
+    expect(kept).toMatchObject({ ok: true });
+  });
+
+  test("a page that takes the address of a PDF gets neither its place nor its password", async () => {
+    await run(open("/locked.pdf"));
+    const [page] = await browser.pages();
+    await page!.type("input", PASSWORD);
+    await page!.keyboard.press("Enter");
+    await page!.waitForSelector("canvas");
+    signedOut = true;
+    await run({ command: "reload" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await page!.evaluate("document.title")).toBe("Sign in");
+    expect(await page!.evaluate("given")).toEqual([]);
+  });
+
+  test("goes back to a PDF that only the page had", async () => {
+    await run(open("/embeds-blob"), { command: "wait", ms: 300 });
+    const [page] = await browser.pages();
+    await page!.evaluate(`location.href = document.querySelector("embed").src`);
+    await page!.waitForSelector("canvas");
+    const shown = page!.url();
+    await run(open("/"));
+    const before = await page!.evaluate("history.length");
+    const [back, text] = await run({ command: "back" }, read());
+    expect(back).toMatchObject({ ok: true, url: shown });
+    expect(await page!.evaluate("history.length")).toBe(before);
+    expect(text!.value).toContain("Total 1,234");
+  });
+
+  test("returns a page as a picture, whether a tab shows the PDF or not", async () => {
+    const [, shown, , hidden] = await run(
+      ...[open("/bill.pdf"), read({ picture: true, page: 2 })],
+      ...[open("/"), read({ picture: true, file: "f-1" })],
+    );
+    for (const result of [shown, hidden]) {
+      expect(result).toMatchObject({ ok: true, format: "webp", pages: 2 });
+      const bytes = Buffer.from(result!.data as string, "base64");
+      expect(bytes.subarray(8, 12).toString()).toBe("WEBP");
+    }
+    expect(await browser.pages()).toHaveLength(1);
+    const [missing] = await run(read({ picture: true, file: "f-1", page: 3 }));
+    expect(missing).toMatchObject({ error: { code: "pdf_unreadable", reason: "no_page" } });
+  });
+
+  test("reads a locked PDF once the user typed its password into the tab", async () => {
+    await run(open("/locked.pdf"));
+    for (const picture of [false, true]) {
+      const [refused] = await run(read({ picture }));
+      expect(refused).toMatchObject({ error: { code: "pdf_unreadable", reason: "password" } });
+    }
+    const [page] = await browser.pages();
+    await page!.type("input", "wrong");
+    await page!.keyboard.press("Enter");
+    await page!.waitForFunction(`document.querySelector("p")?.textContent.includes("wrong")`);
+    await page!.type("input", PASSWORD);
+    await page!.keyboard.press("Enter");
+    await page!.waitForSelector("canvas");
+    await page!.reload();
+    await page!.waitForSelector("canvas");
+    const results = await run(read(), open("/"), read({ picture: true, file: "f-2" }));
+    expect(results).toMatchObject([{ value: "[Page 1]\nSalary" }, { ok: true }, { ok: true }]);
+    expect(JSON.stringify(results)).not.toContain(PASSWORD);
+  });
+
+  test.each([
+    ["/embeds", "Attention"],
+    ["/embeds-moved", "Attention"],
+    ["/embeds-blob", "Total 1,234"],
+  ])("reads the PDF inside %s, and leaves the page as it is", async (path, value) => {
+    const [, , , text] = await run(
+      ...[open("/late.pdf"), open(path), { command: "wait", ms: 300 }, read()],
+    );
+    expect(text!.value).toContain(value);
+    expect((await browser.pages()).map((page) => page.url())).toEqual([base + path]);
   });
 
   test("waits for a PDF that is still downloading", async () => {
