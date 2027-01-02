@@ -88,7 +88,7 @@ function Meta({ session, page }: { session: Session; page: OpenPage | undefined 
       </span>
       <span className="meta-facts">
         {host && <span className="meta-host">{host} · </span>}
-        {session.closesAt ? formatRemaining(session.closesAt) : "Running"}
+        {formatRemaining(session)}
       </span>
     </p>
   );

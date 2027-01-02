@@ -21,7 +21,7 @@ const problems: Partial<Record<ApiStatus, { label: string; tone: Tone }>> = {
 
 function describe(session: Session, phase: SessionPhase): string {
   if (phase === "starting") return "Starting…";
-  if (phase === "live") return session.closesAt ? formatRemaining(session.closesAt) : "Running";
+  if (phase === "live") return formatRemaining(session);
   const reason = formatEndReason(session);
   return session.endedAt ? `${formatTime(session.endedAt).slice(0, 5)} · ${reason}` : reason;
 }

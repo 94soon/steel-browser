@@ -197,6 +197,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     const key = browserKeyOf(await tool("open_browser", { url: "about:blank" }));
     const frame = async () => (await tool("live_frame", { browser_key: key })).structuredContent;
     expect(await frame()).toMatchObject({ status: "live", url: "about:blank" });
+    expect((await frame()).remaining).toBeGreaterThan(0);
     expect((await frame()).image).toMatch(/^\/9j\//);
 
     // The live view follows the AI to another tab.

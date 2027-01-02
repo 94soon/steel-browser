@@ -16,6 +16,10 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     /** When it closes if nobody uses it from now on. */
     closesAt?: string;
     idleTimeout?: number;
+    /** Milliseconds until closesAt, by the server's clock. */
+    remaining?: number;
+    closesBecause?: "idle" | "timeout";
+    canExtend?: boolean;
     /** Whether the AI that opened it may still use it. "none" when a person opened it. */
     aiAccess?: "on" | "revoked" | "none";
     openedBy?: Actor;
@@ -139,6 +143,11 @@ export function revokeAiAccess(id: string): Promise<Session> {
 /** Only the key that the AI got when it opened the browser works again. */
 export function restoreAiAccess(id: string): Promise<Session> {
   return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+}
+
+/** Keeps the browser open for 30 minutes more. */
+export function extendSession(id: string): Promise<Session> {
+  return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/extend`, { method: "POST" });
 }
 
 export async function getRecording(

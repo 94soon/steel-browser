@@ -68,7 +68,7 @@ describe.runIf(process.env.DOCKER_TESTS)("a manager in its own container", () =>
   /** Without what changes all the time. */
   const sessionsNow = async () =>
     (await request("GET", "/v1/sessions")).sessions.map(
-      ({ duration, lastUsedAt, closesAt, ...rest }: any) => rest,
+      ({ duration, lastUsedAt, closesAt, remaining, ...rest }: any) => rest,
     );
 
   afterAll(async () => {

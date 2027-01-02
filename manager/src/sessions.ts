@@ -27,6 +27,8 @@ const SWEEP_INTERVAL_MS = 5000;
 /** Consecutive failed checks before a browser that still runs counts as hung. */
 const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
+/** What a person adds at a time. */
+const EXTENSION_MS = 30 * 60_000;
 
 interface Connection {
   endpoints?: BrowserEndpoints;
@@ -211,6 +213,7 @@ export class SessionManager {
       status: "idle",
       createdAt: now,
       expiresAt: now + timeout,
+      maxExpiresAt: now + this.config.MAX_SESSION_TIMEOUT_MS,
       openedBy: by,
       lastUsedAt: now,
       lastUsedBy: by,
@@ -306,12 +309,42 @@ export class SessionManager {
     this.store.save(session);
   }
 
+  /** Lets a browser stay open longer. Only for people, so that an AI can't keep one forever. */
+  extend(session: SessionRecord, by: Actor): void {
+    this.liveEndpoints(session);
+    const latest = this.maxExpiresAt(session);
+    const closesAt = this.closesAt(session);
+    if (closesAt >= latest) {
+      throw new ApiError(
+        409,
+        "longest_time_reached",
+        `This browser can't stay open longer than until ${new Date(latest).toISOString()}.`,
+      );
+    }
+    session.keepUntil = Math.min(closesAt + EXTENSION_MS, latest);
+    session.expiresAt = Math.max(session.expiresAt, session.keepUntil);
+    this.store.save(session);
+    this.scheduleTimeout(session, this.connections.get(session.id)!);
+    this.log.info({ sessionId: session.id, by, keepUntil: session.keepUntil }, "Session extended");
+  }
+
+  private maxExpiresAt(session: SessionRecord): number {
+    return session.maxExpiresAt ?? session.createdAt + this.config.MAX_SESSION_TIMEOUT_MS;
+  }
+
+  /** When the session ends because of no use, if nobody uses it from now on. */
+  private idleAt({ lastUsedAt, keepUntil = 0 }: SessionRecord): number {
+    return Math.max(lastUsedAt + this.config.IDLE_TIMEOUT_MS, keepUntil);
+  }
+
   /** When the session ends if nobody uses it from now on. */
   private closesAt(session: SessionRecord): number {
-    return (
-      session.endedAt ??
-      Math.min(session.expiresAt, session.lastUsedAt + this.config.IDLE_TIMEOUT_MS)
-    );
+    return session.endedAt ?? Math.min(session.expiresAt, this.idleAt(session));
+  }
+
+  /** Computed here, because the clock of whoever looks may be wrong. */
+  remainingMs(session: SessionRecord): number {
+    return Math.max(0, this.closesAt(session) - Date.now());
   }
 
   /** The browser behind a session, for a caller who may use it. */
@@ -357,6 +390,11 @@ export class SessionManager {
       timeout: session.expiresAt - session.createdAt,
       closesAt: new Date(this.closesAt(session)).toISOString(),
       idleTimeout: this.config.IDLE_TIMEOUT_MS,
+      ...(!session.endedAt && {
+        remaining: this.remainingMs(session),
+        closesBecause: this.idleAt(session) < session.expiresAt ? "idle" : "timeout",
+        canExtend: session.status === "live" && this.closesAt(session) < this.maxExpiresAt(session),
+      }),
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
       openedBy: session.openedBy,
       lastUsedAt: new Date(session.lastUsedAt).toISOString(),
@@ -440,6 +478,7 @@ export class SessionManager {
   }
 
   private scheduleTimeout(session: SessionRecord, connection: Connection): void {
+    clearTimeout(connection.timer);
     connection.timer = setTimeout(
       () => void this.end(session, { status: "released", reason: "timeout" }),
       Math.max(0, session.expiresAt - Date.now()),
