@@ -246,6 +246,11 @@ export class BrowserTools {
           ).toISOString()} unless the user adds time in the dashboard.\n` +
           `If the user can't see the live view here, it is also at ${dashboardUrl} on the computer that runs the server.`;
         if (!url) return answer(`${head}\nThe page is empty. Call navigate.`);
+        if (this.left.signal.aborted) {
+          return answer(
+            `${head}\nThe page is empty, because the server is restarting. Call navigate in about 10 seconds.`,
+          );
+        }
         try {
           const execution = await run(controlKey, {
             commands: [{ command: "navigate", url }],
@@ -342,7 +347,9 @@ export class BrowserTools {
         if (!left) return report(execution);
         const rest = await run(args.browser_key, {
           commands: left.map(toCommand),
-          after: execution.next,
+          // What the AI hears if the server is replaced now depends on whether its own call can
+          // safely be sent again, and that takes an after value.
+          after: args.after && execution.next,
           observe: snapshot,
         });
         return report({ ...rest, results: [...execution.results.slice(0, -1), ...rest.results] });
