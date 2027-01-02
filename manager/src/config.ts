@@ -19,6 +19,8 @@ const envSchema = z.object({
     .optional(),
   // Adds a tool that lets an AI run any JavaScript in a page.
   MCP_ALLOW_SCRIPTS: z.stringbool().default(false),
+  // Lets a person type in the live view inside a chat. Off until that was tried in the real apps.
+  CHAT_TYPING: z.stringbool().default(false),
   MAX_SESSIONS: positiveInt(3),
   SESSION_TIMEOUT_MS: positiveInt(30 * 60_000),
   MAX_SESSION_TIMEOUT_MS: positiveInt(24 * 60 * 60_000).pipe(

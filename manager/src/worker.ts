@@ -114,3 +114,65 @@ export async function chromeProcess({ cdp }: BrowserEndpoints): Promise<ChromePr
     request.on("error", reject);
   });
 }
+
+/** "anyone" when neither was ever said, as in a browser that a person opened. */
+export type Holder = "anyone" | "ai" | "person";
+
+export interface ControlState {
+  holder: Holder;
+  /** A step of the AI, or a download, that has not finished. */
+  working: boolean;
+  downloading: boolean;
+}
+
+/** Where what a person types would go. */
+export interface Focus {
+  /** The site of the field, which can be in a frame of another site's page. */
+  origin: string;
+  pageOrigin: string;
+  editable: boolean;
+  password: boolean;
+  /** Whether both are encrypted websites. */
+  safe: boolean;
+}
+
+/** Undefined when the browser was opened before it knew who controls it. */
+async function controlRequest<Result>(
+  { api }: BrowserEndpoints,
+  path: string,
+  body?: object,
+): Promise<Result | undefined> {
+  let response: Response;
+  try {
+    response = await request(api, `/v1/control${path}`, 15_000, {
+      ...(body && {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    });
+    if (response.ok) return (await response.json()) as Result;
+  } catch {
+    throw new ApiError(502, "browser_unreachable", "The browser did not answer. Try again.");
+  }
+  if (response.status === 404) return undefined;
+  // What a person typed may be in the request, so nothing of it is repeated.
+  throw response.status === 409
+    ? new ApiError(409, "not_in_control", "Take control of the browser first.")
+    : new ApiError(502, "browser_error", "The browser could not do that. Try again.");
+}
+
+export const controlState = (endpoints: BrowserEndpoints) =>
+  controlRequest<ControlState>(endpoints, "");
+
+export const setHolder = (endpoints: BrowserEndpoints, holder: Holder) =>
+  controlRequest<ControlState>(endpoints, "", { holder });
+
+export const focusOf = (endpoints: BrowserEndpoints, target: string) =>
+  controlRequest<Focus>(endpoints, `/focus?target=${encodeURIComponent(target)}`);
+
+/** Resolves with false when it stopped, such as before typing into another site than confirmed. */
+export async function sendInput(endpoints: BrowserEndpoints, input: object): Promise<boolean> {
+  const result = await controlRequest<{ done: boolean }>(endpoints, "/input", input);
+  return result?.done ?? false;
+}

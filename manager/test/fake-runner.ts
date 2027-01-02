@@ -15,12 +15,23 @@ export interface FakeBrowser {
   createBody?: any;
   chrome: number;
   exit?: string;
+  /** Who uses it, and "unknown" in a browser from before people could take control. */
+  holder: "anyone" | "ai" | "person" | "unknown";
+  /** What a person did in it. */
+  input: any[];
+  /** What the next question about the focus gets. */
+  focus: object;
+  /** Its tabs, for the live view. */
+  pages: { id: string; type: "page"; url: string; title: string }[];
   /** What it answers to anything else, given the URL or not. A status in it is the HTTP status. */
   answer?: unknown;
   /** Holds back its answers to anything else. */
   delay?: Promise<void>;
   close(): void;
 }
+
+/** What every live view of these browsers shows. */
+export const PICTURE = Buffer.from("a picture of the page");
 
 /** Stands in for steel-browser containers: one small HTTP server per session. */
 export class FakeRunner implements BrowserRunner {
@@ -31,6 +42,8 @@ export class FakeRunner implements BrowserRunner {
   readonly revoked = new Set<string>();
   /** What the next browsers report. */
   chromeVersion = "156.0";
+  /** The next browsers can't be taken over, as those from before that was possible. */
+  isOld = false;
   startDelay: Promise<void> = Promise.resolve();
   exitOnStart?: string;
   stopError?: Error;
@@ -39,6 +52,7 @@ export class FakeRunner implements BrowserRunner {
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
     await this.startDelay;
     const browser = await fakeBrowser(spec, this.chromeVersion);
+    if (this.isOld) browser.holder = "unknown";
     this.browsers.set(spec.sessionId, browser);
     if (this.exitOnStart) this.crash(spec.sessionId, this.exitOnStart);
     return browser.endpoints;
@@ -98,6 +112,7 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
         webSocketDebuggerUrl: `ws://localhost/devtools/browser/${browser.chrome}`,
       });
     }
+    if (url === "/json/list") return reply(browser.pages);
     if (request.headers["x-steel-api-token"] !== spec.env.API_TOKEN) {
       response.statusCode = 401;
       return reply({ message: "no token" });
@@ -120,6 +135,20 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
       };
       return reply(request.method === "POST" ? session : { sessions: [session] });
     }
+    if (url.startsWith("/v1/control") && browser.holder !== "unknown") {
+      const sent = body && JSON.parse(body);
+      if (url === "/v1/control") {
+        browser.holder = sent.holder ?? browser.holder;
+        return reply({ holder: browser.holder, working: false, downloading: false });
+      }
+      if (url.startsWith("/v1/control/focus")) return reply(browser.focus);
+      browser.input.push(sent);
+      return reply({ done: true });
+    }
+    if (url.startsWith("/v1/control")) {
+      response.statusCode = 404;
+      return reply({ message: "not found" });
+    }
     browser.requests.push({ method: request.method!, url, headers: request.headers, body });
     const { answer } = browser;
     await browser.delay;
@@ -132,6 +161,14 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
   });
   server.on("upgrade", (request, socket, head) => {
     sockets.handleUpgrade(request, socket, head, (ws) => {
+      if (request.url!.startsWith("/devtools/page/page-")) {
+        ws.on("message", (data) => {
+          if (JSON.parse(data.toString()).method !== "Page.startScreencast") return;
+          const params = { data: PICTURE.toString("base64"), sessionId: 1 };
+          ws.send(JSON.stringify({ method: "Page.screencastFrame", params }));
+        });
+        return;
+      }
       ws.send(`${spec.sessionId} ${request.url}`);
       ws.on("message", (data) => ws.send(`echo ${data}`));
     });
@@ -143,6 +180,10 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
     endpoints: { api: endpoint, cdp: endpoint },
     requests: [],
     chrome: 1,
+    holder: "anyone",
+    input: [],
+    focus: {},
+    pages: [{ id: "page-1", type: "page", url: "https://shop.example/", title: "Shop" }],
     close() {
       for (const client of sockets.clients) client.terminate();
       server.closeAllConnections();

@@ -27,6 +27,8 @@ export interface SessionRecord {
   controlKeyHash?: string;
   /** When a person took that key's access away. */
   controlRevokedAt?: number;
+  /** Since when a person uses the browser and the AI waits. The browser itself also knows it. */
+  personSince?: number;
   /** "idle" while the browser starts, as in the steel-browser API. */
   status: "idle" | "live" | "released" | "failed";
   createdAt: number;

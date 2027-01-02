@@ -129,6 +129,8 @@ const HINTS: Record<string, string> = {
   dialog_pending: 'Answer the open dialog with a step such as {"do":"dialog","action":"accept"}.',
   pdf_unreadable:
     "No tool can read this file. Tell the user why. Never ask for the password of a PDF in the chat.",
+  hidden_from_ai:
+    "The user typed something here that stays hidden from you. Use read_page, or ask the user to look.",
   tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
 };
 

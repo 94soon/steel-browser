@@ -11,6 +11,7 @@ import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
 import { SessionManager } from "../src/sessions.js";
 import { FakeRunner } from "./fake-runner.js";
+import { openView } from "./view-client.js";
 
 const KEY = "alice-key-0123456789";
 const OTHER_KEY = "bob-key-0123456789ab";
@@ -358,7 +359,7 @@ describe("tools", () => {
       ["read_page", {}],
       ["act", { steps: [{ do: "reload" }] }],
       ["close_browser", {}],
-      ["live_frame", {}],
+      ["live_open", { key_id: "k", view_key: "v" }],
     ] as const) {
       const result = await tool(name, { browser_key: key, ...args }, OTHER_KEY);
       expect(result.isError || result.structuredContent.status === "ended", name).toBe(true);
@@ -528,7 +529,7 @@ describe("tools", () => {
     const ended = await tool("read_page", { browser_key: key });
     expect(ended.isError).toBe(true);
     expect(ended.text).toContain("Call open_browser");
-    expect((await tool("live_frame", { browser_key: key })).structuredContent).toEqual({
+    expect(await openView(tool, key)).toEqual({
       status: "ended",
       reason: "released",
     });
@@ -540,7 +541,8 @@ describe("tools", () => {
     const { tools: list } = (await rpc("tools/list", {})).json.result;
     const find = (name: string) => list.find((entry: { name: string }) => entry.name === name);
     const uri = find("open_browser")._meta.ui.resourceUri;
-    expect(find("live_frame")._meta.ui.visibility).toEqual(["app"]);
+    expect(find("live_open")._meta.ui.visibility).toEqual(["app"]);
+    expect(find("live_message")._meta.ui.visibility).toEqual(["app"]);
     const [content] = (await rpc("resources/read", { uri })).json.result.contents;
     expect(content.mimeType).toBe("text/html;profile=mcp-app");
     expect(content.text).toContain("globalThis.McpApp = ");

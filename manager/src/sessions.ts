@@ -15,9 +15,12 @@ import {
 } from "./session-store.js";
 import {
   chromeProcess,
+  controlState,
   createWorkerSession,
   currentWorkerSession,
   isReady,
+  setHolder,
+  type ControlState,
   type WorkerSession,
 } from "./worker.js";
 
@@ -27,7 +30,7 @@ const SWEEP_INTERVAL_MS = 5000;
 /** Consecutive failed checks before a browser that still runs counts as hung. */
 const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
-/** What a person adds at a time. */
+/** What a person adds at a time, and has at least after taking control. */
 const EXTENSION_MS = 30 * 60_000;
 /** How long a switch to another Chrome waits for what is running. */
 const MAX_SWITCH_WAIT_MS = 60_000;
@@ -35,6 +38,8 @@ const MAX_SWITCH_WAIT_MS = 60_000;
 interface Connection {
   endpoints?: BrowserEndpoints;
   details?: WorkerSession;
+  /** Missing when the browser was opened before a person could take control of it. */
+  control?: ControlState;
   failedChecks: number;
   timer?: NodeJS.Timeout;
   switchTimer?: NodeJS.Timeout;
@@ -82,6 +87,9 @@ const closedForChrome = () =>
     "session_ended",
     "The user closed this browser to switch to another version of Chrome. Nothing was run.",
   );
+
+const withPerson = () =>
+  new ApiError(423, "person_in_control", "The user is using this browser now. Nothing was run.");
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -292,6 +300,74 @@ export class SessionManager {
     return session;
   }
 
+  /** As `byKey`, for anything that reads or changes the browser. */
+  forAi(principal: Principal, key: string): SessionRecord {
+    const session = this.byKey(principal, key);
+    if (session.personSince) throw withPerson();
+    return session;
+  }
+
+  /** Gives the browser to the person. The AI can't use it until the person hands it back. */
+  async takeControl(session: SessionRecord, by: Actor): Promise<void> {
+    const endpoints = this.liveEndpoints(session);
+    if (!session.controlKeyHash || session.controlRevokedAt) {
+      throw new ApiError(
+        409,
+        "no_ai_access",
+        "No AI uses this browser, so you control it already.",
+      );
+    }
+    if (this.isSwitching(session)) throw closedForChrome();
+    const before = session.personSince;
+    // First, so that nothing of the AI starts meanwhile.
+    session.personSince ??= Date.now();
+    try {
+      await this.hold(session, endpoints, "person");
+    } catch (error) {
+      session.personSince = before;
+      throw error;
+    }
+    this.touch(session, by);
+    this.keepAtLeast(session, EXTENSION_MS);
+    this.log.info({ sessionId: session.id, by }, "A person took control");
+  }
+
+  /** Lets the AI go on. Only ever because the person asked for it. */
+  async handBack(session: SessionRecord, by: Actor): Promise<void> {
+    const endpoints = this.liveEndpoints(session);
+    if (!session.personSince) return;
+    await this.hold(session, endpoints, "ai");
+    session.personSince = undefined;
+    this.touch(session, by);
+    this.log.info({ sessionId: session.id, by }, "The AI has control again");
+  }
+
+  private async hold(
+    session: SessionRecord,
+    endpoints: BrowserEndpoints,
+    holder: "ai" | "person",
+  ): Promise<void> {
+    const control = await setHolder(endpoints, holder);
+    const connection = this.connections.get(session.id);
+    if (connection) connection.control = control;
+    if (!control) {
+      throw new ApiError(
+        501,
+        "not_supported",
+        "This browser was opened before the server could do this. A new browser can.",
+      );
+    }
+  }
+
+  /** As far as the browser's longest time allows. */
+  private keepAtLeast(session: SessionRecord, time: number): void {
+    const until = Math.min(Date.now() + time, this.maxExpiresAt(session));
+    session.keepUntil = Math.max(session.keepUntil ?? 0, until);
+    session.expiresAt = Math.max(session.expiresAt, session.keepUntil);
+    this.store.save(session);
+    this.scheduleTimeout(session, this.connections.get(session.id)!);
+  }
+
   /** Takes the browser away from the AI that opened it. It stays open for the person. */
   async revokeControl(session: SessionRecord): Promise<void> {
     if (!session.controlKeyHash) {
@@ -304,6 +380,11 @@ export class SessionManager {
     }
     // Also when it was revoked before, in case this failed then.
     if (!session.endedAt) await this.runner.markRevoked(session.id);
+    // So that what the person types from now on stays hidden if the AI gets its access back.
+    const connection = this.connections.get(session.id);
+    if (session.status === "live" && connection?.endpoints && connection.control) {
+      await this.hold(session, connection.endpoints, "person");
+    }
   }
 
   /** Lets the key that the AI already has work again. No other key ever does. */
@@ -311,11 +392,13 @@ export class SessionManager {
     if (!session.controlKeyHash) {
       throw new ApiError(409, "no_ai_access", "No AI opened this browser, so none has a key.");
     }
-    this.liveEndpoints(session);
+    const endpoints = this.liveEndpoints(session);
     if (!session.controlRevokedAt) return;
     // First, so that the access stays off if this fails.
     await this.runner.unmarkRevoked(session.id);
+    if (this.connections.get(session.id)?.control) await this.hold(session, endpoints, "ai");
     session.controlRevokedAt = undefined;
+    session.personSince = undefined;
     this.touch(session, by);
     this.log.info({ sessionId: session.id }, "AI access restored");
   }
@@ -456,6 +539,20 @@ export class SessionManager {
     };
   }
 
+  /** What a person can do with the browser now. */
+  controlOf(session: SessionRecord) {
+    const control = this.connections.get(session.id)?.control;
+    return {
+      /** Who uses it. Missing when nobody has to wait for the other. */
+      holder:
+        !session.controlKeyHash || session.controlRevokedAt || !control
+          ? undefined
+          : session.personSince
+          ? ("person" as const)
+          : ("ai" as const),
+    };
+  }
+
   /** The browser behind a session, for a caller who may use it. */
   liveEndpoints(session: SessionRecord): BrowserEndpoints {
     const endpoints = this.connections.get(session.id)?.endpoints;
@@ -508,6 +605,7 @@ export class SessionManager {
           this.closesAt(session) < this.maxExpiresAt(session),
       }),
       chromeVersion: session.chromeVersion,
+      control: session.status === "live" ? this.controlOf(session).holder : undefined,
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
       openedBy: session.openedBy,
       lastUsedAt: new Date(session.lastUsedAt).toISOString(),
@@ -562,6 +660,7 @@ export class SessionManager {
       ...options,
       sessionId: session.id,
     });
+    if (session.controlKeyHash) connection.control = await setHolder(endpoints, "ai");
     const chrome = await chromeProcess(endpoints);
     session.chromeId = chrome.id;
     session.chromeVersion = chrome.version;
@@ -737,6 +836,7 @@ export class SessionManager {
     return {
       endpoints: connected,
       details,
+      control: await controlState(connected),
       chrome: await chromeProcess(connected),
       isLive: details.id === sessionId && details.status === "live",
     };
@@ -752,7 +852,7 @@ export class SessionManager {
     if (ownerId !== session.ownerId || linkToken !== session.linkToken) {
       return this.fail(session, "browser_exited", "The browser belongs to another session");
     }
-    const { endpoints, details, chrome, isLive } = await this.reconnect(instance);
+    const { endpoints, details, control, chrome, isLive } = await this.reconnect(instance);
     if (session.endedAt) return;
     if (!isLive || chrome.id !== session.chromeId) {
       return this.fail(session, "browser_exited", "Chrome was closed or crashed");
@@ -760,14 +860,23 @@ export class SessionManager {
     if (instance.revoked && !session.controlRevokedAt) {
       session.controlRevokedAt = Date.now();
     }
+    this.followHolder(session, control);
     session.chromeVersion = chrome.version;
     this.store.save(session);
+    connection.control = control;
     connection.endpoints = endpoints;
     connection.details = details;
     connection.failedChecks = 0;
     this.scheduleTimeout(session, connection);
     this.scheduleSwitch(session);
     this.log.info({ sessionId: session.id }, "Went on with a running session");
+  }
+
+  /** The browser decides, because the manager may have stopped while it was changing. */
+  private followHolder(session: SessionRecord, control: ControlState | undefined): void {
+    if (!control || session.controlRevokedAt) return;
+    session.personSince =
+      control.holder === "person" ? session.personSince ?? Date.now() : undefined;
   }
 
   /** Makes a session for a browser that the store doesn't know, from what its runner knows. */
@@ -779,7 +888,7 @@ export class SessionManager {
     if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
     if (!(expiresAt > Date.now())) return false;
     try {
-      const { endpoints, details, chrome, isLive } = await this.reconnect(instance);
+      const { endpoints, details, control, chrome, isLive } = await this.reconnect(instance);
       if (!isLive) return false;
       const openedBy: Actor = JSON.parse(metadata.openedBy ?? '{"via":"api"}');
       const session: SessionRecord = {
@@ -799,7 +908,8 @@ export class SessionManager {
         chromeVersion: chrome.version,
         stopped: false,
       };
-      const connection = { ...newConnection(), endpoints, details };
+      this.followHolder(session, control);
+      const connection = { ...newConnection(), endpoints, details, control };
       this.connections.set(sessionId, connection);
       this.store.save(session);
       this.scheduleTimeout(session, connection);

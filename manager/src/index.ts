@@ -5,6 +5,7 @@ import { OpenRequests } from "./drain.js";
 import { buildMcpApp } from "./mcp/app.js";
 import { OAuthServer } from "./mcp/oauth.js";
 import { BrowserTools } from "./mcp/tools.js";
+import { SigningKeys } from "./mcp/view-channel.js";
 import { ChromeWatch } from "./chrome-watch.js";
 import { dockerRunner } from "./runners/from-config.js";
 import { SqliteSessionStore } from "./session-store.js";
@@ -36,6 +37,8 @@ const tools = await BrowserTools.create({
   log,
   dashboardUrl: config.PUBLIC_URL,
   allowScripts: config.MCP_ALLOW_SCRIPTS,
+  allowTyping: config.CHAT_TYPING,
+  signing: await SigningKeys.open(config.STATE_DIR),
 });
 const mcp = await buildMcpApp({
   tools,

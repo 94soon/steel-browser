@@ -179,6 +179,17 @@ export async function buildApp({
         await sessions.restoreControl(session, actor(request.principal));
         return { success: true, ...sessions.describe(session) };
       });
+      // The AI waits while the person uses the browser.
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/take", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.takeControl(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/hand-back", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.handBack(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
       bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/extend", async (request) => {
         const session = sessions.get(request.principal, request.params.id);
         sessions.extend(session, actor(request.principal));
