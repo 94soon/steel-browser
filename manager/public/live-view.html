@@ -89,7 +89,11 @@
       .bar button {
         color: var(--color-text-info, light-dark(#1b67b2, #80aadd));
       }
+      #control[data-turn="true"] #who {
+        font-weight: 600;
+      }
       #control[data-person="true"],
+      #control[data-turn="true"],
       #address {
         background: var(--surface);
       }
@@ -163,6 +167,7 @@
         <span id="who" role="status"></span>
         <button id="back" hidden></button>
         <button id="reload" hidden></button>
+        <button id="pause"></button>
         <button id="switch"></button>
       </div>
       <div id="address" class="bar" hidden>
@@ -206,6 +211,8 @@
           gone: "This browser has ended.",
           timeout: "This browser ended because its time ran out.",
           idle: "This browser closed because it wasn't used for a while.",
+          pausedLong: "This browser closed because it was paused for a long time.",
+          madeRoom: "This browser was paused and closed to make room for a new one.",
           revoked: "Access to this browser was turned off in the dashboard.",
           crashed: "This browser closed unexpectedly.",
           failed: "The browser did not open.",
@@ -220,6 +227,16 @@
           outdated: "This view is too old. Ask the AI to show the browser again.",
           noCrypto: "This app can't encrypt the live view. Use the dashboard instead.",
           aiHas: "The AI is using this browser.",
+          sign_in: "This page asks for a sign-in. It's your turn.",
+          bot_check: "This page checks for bots. It's your turn.",
+          code: "This page asks for a code. It's your turn.",
+          qr: "Scan the QR code with your phone. It's your turn.",
+          phone_approval: "Approve it on your phone. It's your turn.",
+          pausedIdle: "Paused because nobody used it. It goes on when the AI needs it.",
+          pausedPerson: "You paused this browser. The AI can't go on until you resume it.",
+          pause: "Pause",
+          resume: "Resume",
+          busy: "The browser is still busy. Try again soon.",
           youHave: "You have control. The AI waits and can't see this.",
           take: "Take control",
           handBack: "Hand back to AI",
@@ -246,6 +263,8 @@
           gone: "종료된 브라우저예요.",
           timeout: "시간이 다 되어 종료된 브라우저예요.",
           idle: "한동안 쓰지 않아서 닫힌 브라우저예요.",
+          pausedLong: "오래 일시정지되어 있어서 닫힌 브라우저예요.",
+          madeRoom: "일시정지된 사이에 새 브라우저를 열 자리를 만들려고 닫았어요.",
           revoked: "관리 화면에서 이 브라우저의 접근을 끊었어요.",
           crashed: "브라우저가 예기치 않게 닫혔어요.",
           failed: "브라우저를 열지 못했어요.",
@@ -260,6 +279,16 @@
           outdated: "오래된 화면이에요. AI에게 브라우저를 다시 보여 달라고 해 주세요.",
           noCrypto: "이 앱에서는 화면을 암호화할 수 없어요. 관리 화면에서 봐 주세요.",
           aiHas: "AI가 이 브라우저를 쓰고 있어요.",
+          sign_in: "로그인이 필요해요. 직접 해 주세요.",
+          bot_check: "로봇인지 확인하고 있어요. 직접 해 주세요.",
+          code: "코드를 입력해야 해요. 직접 해 주세요.",
+          qr: "휴대폰으로 QR 코드를 찍어 주세요.",
+          phone_approval: "휴대폰에서 승인해 주세요.",
+          pausedIdle: "한동안 쓰지 않아서 일시정지했어요. AI가 다시 쓰면 이어져요.",
+          pausedPerson: "직접 일시정지한 브라우저예요. 이어서 하기를 눌러야 AI가 계속할 수 있어요.",
+          pause: "일시정지",
+          resume: "이어서 하기",
+          busy: "브라우저가 아직 일하는 중이에요. 잠시 뒤에 다시 시도해 주세요.",
           youHave: "직접 조작하는 중이에요. AI는 멈춰 있고 이 화면을 볼 수 없어요.",
           take: "직접 조작하기",
           handBack: "AI에게 돌려주기",
@@ -280,6 +309,8 @@
         timeout: "timeout",
         idle: "idle",
         chrome_update: "switched",
+        paused: "pausedLong",
+        made_room: "madeRoom",
         revoked: "revoked",
         browser_exited: "crashed",
         unresponsive: "crashed",
@@ -316,6 +347,10 @@
       let renew = false;
       /** Undefined when nobody has to wait for the other. */
       let holder;
+      /** What the page needs from the person. */
+      let needs;
+      /** "person" or "idle", while the browser is paused. */
+      let pausedBy;
       let allowsTyping = false;
       /** The tab in the picture. */
       let tab;
@@ -342,8 +377,9 @@
       function render() {
         const context = app.getHostContext() ?? {};
         const fullscreen = context.displayMode === "fullscreen";
-        setText($("state"), text[state === "elsewhere" ? "paused" : state]);
-        $("state").dataset.live = state === "live";
+        const moves = state === "live" && !pausedBy;
+        setText($("state"), text[state === "elsewhere" || pausedBy ? "paused" : state]);
+        $("state").dataset.live = moves;
         setText($("time"), remainingText());
         setText($("message"), message ? text[message] : "");
         $("message").hidden = !message;
@@ -360,7 +396,7 @@
         setText($("expand"), fullscreen ? text.shrink : text.expand);
       }
 
-      const isPerson = () => state === "live" && holder === "person";
+      const isPerson = () => state === "live" && holder === "person" && !pausedBy;
       const isConfirmed = () =>
         Boolean(confirmed && focus) &&
         confirmed.origin === focus.origin &&
@@ -371,9 +407,14 @@
         $("screen").dataset.person = person;
         $("control").hidden = state !== "live" || !holder;
         $("control").dataset.person = person;
-        setText($("who"), person ? text.youHave : text.aiHas);
+        $("control").dataset.turn = !person && !pausedBy && Boolean(needs);
+        const paused = pausedBy && (pausedBy === "person" ? text.pausedPerson : text.pausedIdle);
+        setText($("who"), paused || (person ? text.youHave : text[needs] ?? text.aiHas));
         setText($("switch"), person ? text.handBack : text.take);
-        $("switch").disabled = switching;
+        setText($("pause"), pausedBy ? text.resume : text.pause);
+        $("switch").hidden = Boolean(pausedBy);
+        $("pause").hidden = person;
+        $("switch").disabled = $("pause").disabled = switching;
         for (const id of ["back", "reload"]) {
           $(id).hidden = !person;
           setText($(id), text[id]);
@@ -482,6 +523,9 @@
         state = "live";
         ({ remaining, closesBecause } = value);
         allowsTyping = value.typing;
+        needs = value.needs;
+        if (pausedBy !== value.paused) notice = undefined;
+        pausedBy = value.paused;
         if (holder !== value.holder) {
           holder = value.holder;
           notice = focus = confirmed = undefined;
@@ -525,7 +569,9 @@
             shown = result.value.state;
             version = result.value.version ?? version;
             show(result);
-            message = version ? undefined : "connecting";
+            // There may be no picture from before the pause.
+            message = version || pausedBy ? undefined : "connecting";
+            $("frame").style.visibility = version ? "" : "hidden";
           } catch (error) {
             console.debug("live view", error.name);
             backoff = Math.min(MAX_BACKOFF_MS, backoff * 2 || 1000);
@@ -755,17 +801,23 @@
           .requestDisplayMode({ mode: fullscreen ? "inline" : "fullscreen" })
           .catch((error) => console.debug("display mode", error));
       });
-      $("switch").addEventListener("click", async () => {
-        const person = isPerson();
+      const PROBLEMS = {
+        not_supported: "notSupported",
+        downloading: "busy",
+        still_working: "busy",
+      };
+      async function change(action) {
         switching = true;
         render();
         // Everything that was done before goes first.
-        const answer = await act({ do: person ? "hand_back" : "take" });
+        const answer = await act({ do: action });
         switching = false;
         if (answer.done) renew = true;
-        else notice = answer.problem === "not_supported" ? "notSupported" : "notSwitched";
+        else notice = PROBLEMS[answer.problem] ?? "notSwitched";
         render();
-      });
+      }
+      $("switch").addEventListener("click", () => change(isPerson() ? "hand_back" : "take"));
+      $("pause").addEventListener("click", () => change(pausedBy ? "resume" : "pause"));
       for (const id of ["back", "reload"]) {
         $(id).addEventListener("click", () => push({ type: id }));
       }

@@ -45,6 +45,10 @@ const actMessage = z.discriminatedUnion("do", [
   }),
 ]);
 
+async function untilPaused(session: SessionRecord, signal: AbortSignal): Promise<undefined> {
+  while (!session.pausedAt && !signal.aborted) await sleep(PAUSE_POLL_MS);
+}
+
 interface OpenView {
   channel: ViewChannel;
   /** Channels of other views, which were cut off by this one. */
@@ -177,7 +181,7 @@ export class LiveViews {
       return { value: { status: "live", state: stateNow(), ...now } };
     }
     const endpoints = sessions.liveEndpoints(session);
-    const frame = await this.frames.next(session.id, endpoints.cdp, {
+    const looking = this.frames.next(session.id, endpoints.cdp, {
       after: version,
       waitMs: FRAME_WAIT_MS,
       tabUrl: session.personSince ? undefined : this.lastUrl.get(endpoints),
@@ -185,6 +189,15 @@ export class LiveViews {
       followNew: session.personSince !== undefined,
       isNews,
     });
+    // A browser that is paused while it is asked never answers.
+    const pause = new AbortController();
+    const frame = await Promise.race([looking, untilPaused(session, pause.signal)]).finally(() =>
+      pause.abort(),
+    );
+    if (session.pausedAt) {
+      looking.catch(() => undefined);
+      return this.watch(session, { state });
+    }
     const { image, ...page } = frame ?? {};
     return {
       value: {
