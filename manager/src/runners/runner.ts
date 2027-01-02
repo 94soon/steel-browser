@@ -32,6 +32,13 @@ export interface BrowserInstance {
   exit?: string;
 }
 
+/** Such as 156.0.8078.159. */
+export interface ChromeVersions {
+  /** What a new browser gets. */
+  installed: string;
+  newest: string;
+}
+
 /**
  * Runs one steel-browser per session, each isolated from the others.
  * Docker is the first implementation. Kubernetes, for example, would be another.
@@ -49,4 +56,12 @@ export interface BrowserRunner {
   stop(sessionId: string): Promise<void>;
   /** Everything this manager has started that has not been removed, stopped ones included. */
   list(): Promise<BrowserInstance[]>;
+}
+
+/** Knows which Chrome new browsers get, and whether there is a newer one. */
+export interface ChromeSource {
+  /** Changes when new browsers start from something else than before. */
+  imageId(): Promise<string>;
+  /** Looks on the internet, which takes a while. */
+  chrome(): Promise<ChromeVersions>;
 }

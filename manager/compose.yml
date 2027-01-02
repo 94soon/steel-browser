@@ -6,6 +6,10 @@ services:
     build:
       context: ..
       dockerfile: api/Dockerfile
+      args:
+        # update-chrome.sh sets this in compose.override.yml, so that updates of the server keep
+        # the Chrome that was chosen last.
+        CHROME_IMAGE: chrome
     image: steel-session-browser:local
     entrypoint: ["true"]
     network_mode: none

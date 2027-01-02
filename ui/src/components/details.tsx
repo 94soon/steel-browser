@@ -68,6 +68,7 @@ function detailsFor(session: Session): Detail[][] {
   }
 
   const browser: Detail[] = [
+    ...(session.chromeVersion ? [{ label: "Chrome", value: session.chromeVersion }] : []),
     {
       label: "Viewport",
       value: session.dimensions

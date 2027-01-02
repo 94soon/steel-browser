@@ -40,6 +40,7 @@ export interface SessionRecord {
   lastUsedBy: Actor;
   /** Which Chrome process it is. Another one means that the browser crashed. */
   chromeId?: string;
+  chromeVersion?: string;
   endedAt?: number;
   /** Missing when it ended by itself. */
   endedBy?: Actor;

@@ -1,5 +1,12 @@
 import http from "node:http";
-import type { BrowserEndpoints, BrowserInstance, BrowserRunner, BrowserSpec } from "./runner.js";
+import type {
+  BrowserEndpoints,
+  BrowserInstance,
+  BrowserRunner,
+  BrowserSpec,
+  ChromeSource,
+  ChromeVersions,
+} from "./runner.js";
 
 const API_PORT = 3000;
 const CDP_PORT = 9223;
@@ -8,6 +15,7 @@ const STOP_GRACE_SECONDS = 10;
 const LIFETIME_MARGIN_SECONDS = 300;
 const LABEL = "dev.steel-browser.manager";
 const SESSION_LABEL = `${LABEL}.session`;
+const CHROME_LABEL = `${LABEL}.chrome`;
 const METADATA_LABEL = `${LABEL}.metadata`;
 
 /**
@@ -55,7 +63,7 @@ class DockerError extends Error {
 }
 
 /** One container and one private network per session, so sessions can't reach each other. */
-export class DockerRunner implements BrowserRunner {
+export class DockerRunner implements BrowserRunner, ChromeSource {
   constructor(private readonly options: DockerRunnerOptions) {}
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
@@ -228,6 +236,48 @@ export class DockerRunner implements BrowserRunner {
     );
   }
 
+  async chrome(): Promise<ChromeVersions> {
+    const name = `steel-chrome-check-${this.options.instanceName}`;
+    const remove = () =>
+      this.request("DELETE", `/containers/${name}?force=1&v=1`, undefined, [404, 409]);
+    await remove();
+    await this.request("POST", `/containers/create?name=${name}`, {
+      Image: this.options.image,
+      // The same sources that an update installs from, so this never promises one too early.
+      Entrypoint: ["sh", "-c", "apt-get update -qq && apt-cache policy chromium"],
+      Cmd: [],
+      User: "0",
+      Tty: true,
+      // Not LABEL, because it belongs to no session.
+      Labels: { [CHROME_LABEL]: this.options.instanceName },
+      HostConfig: { Memory: 512 * 1024 * 1024 },
+    });
+    try {
+      await this.request("POST", `/containers/${name}/start`);
+      const { StatusCode } = await this.request<{ StatusCode: number }>(
+        "POST",
+        `/containers/${name}/wait`,
+      );
+      const output = await this.request<string>("GET", `/containers/${name}/logs?stdout=1`);
+      const version = (label: string) => new RegExp(`${label}: ([\\d.]+)`).exec(output)?.[1];
+      const [installed, newest] = [version("Installed"), version("Candidate")];
+      if (StatusCode !== 0 || !installed || !newest) {
+        throw new Error(`Could not look for a new Chrome. ${output.trim().slice(-300)}`);
+      }
+      return { installed, newest };
+    } finally {
+      await remove();
+    }
+  }
+
+  async imageId(): Promise<string> {
+    const { Id } = await this.request<{ Id: string }>(
+      "GET",
+      `/images/${encodeURIComponent(this.options.image)}/json`,
+    );
+    return Id;
+  }
+
   private async inspect(sessionId: string): Promise<Omit<BrowserInstance, "revoked">> {
     const name = this.name(sessionId);
     const details = await this.request<ContainerDetails | undefined>(
@@ -302,7 +352,8 @@ export class DockerRunner implements BrowserRunner {
             try {
               parsed = text ? JSON.parse(text) : undefined;
             } catch {
-              parsed = undefined;
+              // Logs are plain text.
+              parsed = text;
             }
             if (status < 300 || allowedStatuses.includes(status)) resolve(parsed);
             else reject(new DockerError(status, parsed?.message ?? `HTTP ${status}`));

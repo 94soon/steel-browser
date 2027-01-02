@@ -77,11 +77,17 @@ export async function recentErrors(
   throw new ApiError(502, "browser_error", "The browser could not read its errors. Try again.");
 }
 
+export interface ChromeProcess {
+  id: string;
+  /** Such as 156.0.8078.159. */
+  version?: string;
+}
+
 /**
  * Identifies the running Chrome process. steel-browser starts a blank Chrome when the old one
  * exits and still reports the session as live, so this ID is the only sign that it happened.
  */
-export async function chromeId({ cdp }: BrowserEndpoints): Promise<string> {
+export async function chromeProcess({ cdp }: BrowserEndpoints): Promise<ChromeProcess> {
   // DevTools refuses host names other than localhost, and fetch can't set the Host header.
   return new Promise((resolve, reject) => {
     const request = http.get(
@@ -93,7 +99,11 @@ export async function chromeId({ cdp }: BrowserEndpoints): Promise<string> {
         response.on("error", reject);
         response.on("end", () => {
           try {
-            resolve(new URL(JSON.parse(text).webSocketDebuggerUrl).pathname);
+            const { webSocketDebuggerUrl, Browser } = JSON.parse(text);
+            resolve({
+              id: new URL(webSocketDebuggerUrl).pathname,
+              version: /^\w+\/([\d.]+)$/.exec(Browser)?.[1],
+            });
           } catch {
             reject(new Error(`Chrome DevTools answered with status ${response.statusCode}`));
           }

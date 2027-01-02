@@ -1,4 +1,6 @@
 ARG NODE_VERSION=22.23.4
+# An image to take Chrome from, made from the "chrome" stage below. See manager/update-chrome.sh.
+ARG CHROME_IMAGE=chrome
 
 FROM node:${NODE_VERSION}-slim AS base
 
@@ -59,7 +61,7 @@ RUN cd api/extensions/recorder && \
 RUN npm prune --omit=dev -w api
 RUN cd api/extensions/recorder && npm prune --omit=dev && cd -
 
-FROM base AS production
+FROM base AS chrome
 # Install dependencies
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
@@ -81,7 +83,9 @@ RUN apt-get update && \
     tini \
     x11-xserver-utils
 
-# Install Chrome and ChromeDriver
+# Install Chrome and ChromeDriver. Without another value here, a build reuses an old layer with an
+# old Chrome.
+ARG CHROME_REFRESH=
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     wget \
@@ -98,6 +102,8 @@ RUN apt-get update && \
 RUN mkdir -p /etc/chromium/policies/managed /etc/opt/chrome/policies/managed \
     && echo '{"URLBlocklist":["file://*"]}' \
     | tee /etc/chromium/policies/managed/00_policy.json > /etc/opt/chrome/policies/managed/00_policy.json
+
+FROM ${CHROME_IMAGE} AS production
 
 RUN mkdir -p /files
 
