@@ -61,7 +61,9 @@ describe.skipIf(!process.env.CHROME_EXECUTABLE_PATH)("GET /v1/logs/errors", () =
       if (request.url!.startsWith("/missing")) response.statusCode = 404;
       response.setHeader("content-type", "text/html");
       response.setHeader("set-cookie", "sid=correct-horse-battery; HttpOnly");
-      response.end(PAGE);
+      response.end(
+        request.url === "/early" ? `<script>throw Error("too early")</script>${PAGE}` : PAGE,
+      );
     });
     await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
     origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
@@ -140,6 +142,45 @@ describe.skipIf(!process.env.CHROME_EXECUTABLE_PATH)("GET /v1/logs/errors", () =
       { message: expect.stringContaining("net::ERR_FAILED"), method: "GET" },
       { status: 404, method: "POST", url: `${origin}/missing` },
     ]);
+  });
+
+  test("names the page that could not be opened", async () => {
+    await page.goto(`${origin}/missing?q=QUERYSECRET`);
+    await expect
+      .poll(async () => (await read("limit=1")).errors[0])
+      .toMatchObject({ status: 404, page: `${origin}/missing` });
+  });
+
+  test("covers frames from other sites", async () => {
+    await page.goto(`${origin}/shop`);
+    await page.evaluate(
+      (src) => {
+        const frame = document.createElement("iframe");
+        frame.src = src;
+        document.body.append(frame);
+        return new Promise((resolve) => (frame.onload = resolve));
+      },
+      `${origin.replace("127.0.0.1", "localhost")}/early`,
+    );
+    const frame = page.frames()[1];
+    await (await frame.$("#name"))!.type("green turtle");
+    await frame.evaluate(() => fetch("/missing-in-frame"));
+    await page.evaluate(() => console.error("the frame sent green turtle"));
+    await expect.poll(async () => JSON.stringify(await read())).toContain("the frame sent ••••");
+
+    const { errors } = await read("limit=10");
+    expect(JSON.stringify(errors)).not.toMatch(/green|turtle/);
+    const inFrame = { page: `${origin}/shop` };
+    expect(errors).toContainEqual(
+      expect.objectContaining({ ...inFrame, message: expect.stringContaining("too early") }),
+    );
+    expect(errors).toContainEqual(
+      expect.objectContaining({
+        ...inFrame,
+        status: 404,
+        url: expect.stringContaining("localhost"),
+      }),
+    );
   });
 
   test("gives as many as asked, within a limit", async () => {

@@ -86,6 +86,27 @@ describe("ErrorLog", () => {
     expect(recent()[0].page).toBe("https://a.example/cart");
   });
 
+  it("names the address that was opened, and not the page before it", () => {
+    const opened = answered(404);
+    add({ ...opened, response: { ...opened.response, isPage: true } });
+    add(
+      failed(
+        { message: "net::ERR_FAILED", url: "https://b.example/", isPage: true },
+        BrowserEventType.RequestFailed,
+      ),
+    );
+    expect(recent().map(({ page }) => page)).toEqual([
+      "https://b.example/",
+      "https://a.example/api",
+    ]);
+  });
+
+  it("keeps the status of a request when someone typed the same number", () => {
+    log.addTyped("404", false);
+    add(answered(404));
+    expect(messages()).toEqual(["HTTP 404"]);
+  });
+
   it("hides text that was typed before or after the error", () => {
     log.addTyped("blue whale", false);
     add(logged("not found: blue whale, red panda"));
