@@ -656,6 +656,40 @@
               }, delay);
           }
 
+          // ?socketRelay=true: the page that embeds this view opens its sockets, for browsers that
+          // don't let a sandboxed page connect. See ui/src/live-relay.ts.
+          class RelayedSocket {
+              constructor(url) {
+                  this.readyState = WebSocket.CONNECTING;
+                  const { port1, port2 } = new MessageChannel();
+                  this.port = port1;
+                  port1.onmessage = ({ data: { type, data } }) => {
+                      if (type === 'open') this.readyState = WebSocket.OPEN;
+                      if (type === 'close') {
+                          this.readyState = WebSocket.CLOSED;
+                          port1.close();
+                      }
+                      this[`on${type}`]?.({ data: data instanceof ArrayBuffer ? new Blob([data]) : data });
+                  };
+                  window.parent.postMessage({ type: 'openLiveSocket', search: new URL(url).search }, '*', [port2]);
+                  // Unlike a WebSocket, the relayed one doesn't close by itself when this page goes away.
+                  window.addEventListener('pagehide', () => this.close());
+              }
+
+              send(data) {
+                  this.port.postMessage({ type: 'message', data });
+              }
+
+              close() {
+                  if (this.readyState === WebSocket.CLOSED) return;
+                  this.readyState = WebSocket.CLOSING;
+                  this.port.postMessage({ type: 'close' });
+              }
+          }
+
+          const LiveSocket =
+              new URLSearchParams(window.location.search).get('socketRelay') === 'true' ? RelayedSocket : WebSocket;
+
           // Function to establish WebSocket connection for a tab
           function connectTabWebSocket(pageId) {
               // Prevent reconnection if already in progress
@@ -690,7 +724,7 @@
               }
 
               // Create a new WebSocket for this tab
-              const ws = new WebSocket(createWebSocketUrl(pageId));
+              const ws = new LiveSocket(createWebSocketUrl(pageId));
               console.log(`Connecting websocket for tab ${pageId}`);
 
               if (tabs[pageId]) {

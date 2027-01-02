@@ -1,10 +1,13 @@
 import { BrowserEventType } from "../../../types/enums.js";
-import { MAX_MESSAGE, maskValues, redactMessage, redactUrl, TypedText } from "./redact.js";
+import { MAX_MESSAGE, maskValues, redactMessage, redactUrl } from "./redact.js";
+import { TypedText } from "./typed-text.js";
 import type { BrowserEventUnion } from "./types.js";
 
 const MAX_ENTRIES = 200;
 const MAX_PAGES = 100;
 const SHOWN_MESSAGE = 1000;
+/** More than is shown, because hiding something later makes a message shorter. */
+const KEPT_MESSAGE = 4000;
 /** Short cookie values, such as "dark", are ordinary words. */
 const MIN_COOKIE_LENGTH = 8;
 
@@ -22,7 +25,7 @@ export interface ErrorEntry {
   status?: number;
 }
 
-type Found = Omit<ErrorEntry, "timestamp" | "count" | "page">;
+type Found = Omit<ErrorEntry, "timestamp" | "count">;
 
 /**
  * The errors of the pages, in a form that an AI may read. Secrets are taken out when an error
@@ -50,7 +53,7 @@ export class ErrorLog {
     const found = this.find(event);
     if (!found) return;
     const page = this.pages.get(event.pageId ?? "");
-    const entry: ErrorEntry = { ...found, timestamp: event.timestamp, count: 1, page };
+    const entry: ErrorEntry = { page, ...found, timestamp: event.timestamp, count: 1 };
     const last = this.entries.at(-1);
     if (last && sameError(last, entry)) {
       last.count++;
@@ -71,7 +74,8 @@ export class ErrorLog {
       .reverse()
       .map((entry) => ({
         ...entry,
-        message: cut(hide(entry.message)),
+        // That of a request is from the browser, and a typed "404" must not hide its status.
+        message: entry.kind === "request" ? entry.message : cut(hide(entry.message)),
         ...(entry.page && { page: cut(hide(entry.page)) }),
         ...(entry.url && { url: cut(hide(entry.url)) }),
       }));
@@ -92,36 +96,45 @@ export class ErrorLog {
       return { kind: "console", message, ...(loc && { url: this.cleanUrl(loc) }) };
     }
     if (event.type === BrowserEventType.Response && "response" in event) {
-      const { status, url, method } = event.response;
+      const { status, method, isPage } = event.response;
       if (status < 400) return undefined;
+      const url = this.cleanUrl(event.response.url);
       return {
         kind: "request",
         message: `HTTP ${status}`,
         status,
         method,
-        url: this.cleanUrl(url),
+        url,
+        // The tab still shows the page before this one.
+        ...(isPage && { page: url }),
       };
     }
     if (!("error" in event) || !event.error.message) return undefined;
-    const { message, stack, url, method, canceled } = event.error;
+    const { message, stack, method, canceled, isPage } = event.error;
+    const url = event.error.url && this.cleanUrl(event.error.url);
     if (event.type === BrowserEventType.RequestFailed) {
       // The page or a click on a link stopped it, so nothing went wrong.
       if (canceled) return undefined;
-      return { kind: "request", message, method, ...(url && { url: this.cleanUrl(url) }) };
+      return {
+        kind: "request",
+        message,
+        method,
+        ...(url && { url, ...(isPage && { page: url }) }),
+      };
     }
     // Puppeteer reports the same exception a second time, with a stack of its own.
     if (event.type === BrowserEventType.PageError && stack !== undefined) return undefined;
     const kind = event.type === BrowserEventType.PageError ? "exception" : "crash";
-    return { kind, message: this.cleanMessage(message), ...(url && { url: this.cleanUrl(url) }) };
+    return { kind, message: this.cleanMessage(message), ...(url && { url }) };
   }
 
   private cleanMessage(text: string): string {
     if (text.length > MAX_MESSAGE) return `[A message of ${text.length} characters, left out.]`;
-    return redactMessage(this.typed.hide(text));
+    return redactMessage(this.typed.hide(text)).slice(0, KEPT_MESSAGE);
   }
 
   private cleanUrl(url: string): string {
-    return this.typed.hide(redactUrl(url).slice(0, MAX_MESSAGE));
+    return this.typed.hide(redactUrl(url).slice(0, KEPT_MESSAGE));
   }
 }
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,6 +189,44 @@ describe("replacing the manager", () => {
     expect(runner.browsers.get(id)!.requests).toHaveLength(1);
   });
 
+  it("doesn't wait for a browser that hangs", async () => {
+    const [hangs, works] = [await open(), await open()];
+    let answer = () => {};
+    const hanging = new Promise<void>((resolve) => (answer = resolve));
+    runner.connect = async (id) => (id === hangs.id ? hanging : undefined);
+    const startedAt = Date.now();
+    await replace();
+    expect(Date.now() - startedAt).toBeLessThan(3000);
+    await tool("read_page", { browser_key: works.key });
+    expect(runner.browsers.get(works.id)!.requests).toHaveLength(1);
+    const waiting = await tool("read_page", { browser_key: hangs.key });
+    expect(textOf(waiting)).toMatch(/connecting to this browser again/);
+
+    answer();
+    await manager.sessions.sweep();
+    await tool("read_page", { browser_key: hangs.key });
+    expect(runner.browsers.get(hangs.id)!.requests).toHaveLength(1);
+  });
+
+  it("doesn't deny a browser that it is still finding without the stored list", async () => {
+    const { key, id } = await open();
+    let answer = () => {};
+    const hanging = new Promise<void>((resolve) => (answer = resolve));
+    runner.connect = () => hanging;
+    await handOver(manager);
+    await rm(dir, { recursive: true });
+    await mkdir(dir, { mode: 0o700 });
+    manager = await startManager();
+    const waiting = await tool("read_page", { browser_key: key });
+    expect(textOf(waiting)).toMatch(/connecting to this browser again/);
+
+    // Ending everything includes the browsers that it finds only now.
+    const closing = manager.sessions.close();
+    setTimeout(answer, 1200);
+    await closing;
+    expect(runner.stopped).toEqual([id]);
+  });
+
   it("gives up after a while", async () => {
     const id = await create();
     runner.connectError = new Error("the network is not ready");
@@ -299,6 +337,40 @@ describe("a manager that is about to stop", () => {
     finish();
     await draining;
     expect(textOf(await reading)).toBeTruthy();
+  });
+
+  it("leaves long steps to the next one, without running them twice", async () => {
+    const { key, id } = await open();
+    const browser = runner.browsers.get(id)!;
+    let finish = () => {};
+    browser.delay = new Promise((resolve) => (finish = resolve));
+    const steps = [{ do: "reload" }];
+    const calls = [
+      tool("act", { browser_key: key, steps, after: "op_1" }),
+      tool("act", { browser_key: key, steps }),
+      tool("read_page", { browser_key: key }),
+    ];
+    await expect.poll(() => browser.requests.length).toBe(3);
+    manager.tools.close(20);
+    const [withAfter, without, reading] = (await Promise.all(calls)).map(textOf);
+    expect(withAfter).toMatch(/exactly the same request, with the same after value/);
+    expect(without).toMatch(/don't send them again. Call read_page/);
+    expect(reading).toMatch(/Send the same request again/);
+    finish();
+  });
+
+  it("says that the page is still empty when a browser opens late", async () => {
+    let started = () => {};
+    runner.startDelay = new Promise((resolve) => (started = resolve));
+    const opening = tool("open_browser", { url: "https://example.com" });
+    await expect.poll(() => manager.sessions.list(owner).length).toBe(1);
+    manager.tools.close(0);
+    await sleep(20);
+    started();
+    const opened = await opening;
+    expect(textOf(opened)).toMatch(/page is empty.*Call navigate in about 10 seconds/);
+    const { id } = manager.sessions.findByKey(owner, browserKeyOf(opened))!;
+    expect(runner.browsers.get(id)!.requests).toEqual([]);
   });
 
   it("closes the sockets of people who watch", async () => {
