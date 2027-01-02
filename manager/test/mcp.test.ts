@@ -409,7 +409,7 @@ describe("tools", () => {
       { do: "press", key: "Enter", target: pressed },
       { do: "wait", ms: 1 },
     ];
-    const result = await tool("act", { browser_key: key, steps: steps("e1") });
+    const result = await tool("act", { browser_key: key, steps: steps("e1"), after: "op_1" });
     expect(result.isError).toBeFalsy();
     expect(result.text).toContain("Results");
     expect(JSON.parse(browser.requests[1]!.body)).toEqual({
@@ -420,6 +420,11 @@ describe("tools", () => {
       ],
       observe: { mode: "snapshot" },
     });
+
+    // Without an after value, the AI must never hear that the same call can be sent again.
+    calls = 0;
+    await tool("act", { browser_key: key, steps: steps("e1") });
+    expect(JSON.parse(browser.requests.at(-1)!.body).after).toBeUndefined();
 
     // A key meant for another element that is gone must not go anywhere else.
     calls = 0;

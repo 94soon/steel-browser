@@ -113,14 +113,24 @@ describe.runIf(process.env.DOCKER_TESTS)("a manager in its own container", () =>
       await script(key, `document.body.dataset.draft = "half a"; 1`);
     };
 
-    // What an AI is doing at that moment is finished and answered first.
-    const step = { do: "wait", ms: 2000 };
-    const acting = tool("act", { browser_key: key, steps: [step] });
+    // The browser goes on with long steps, and the next manager gets their result.
+    const shown = (await tool("read_page", { browser_key: key })).text;
+    const act = {
+      browser_key: key,
+      after: /after: (\S+)/.exec(shown)![1],
+      steps: [{ do: "wait", ms: 8000 }],
+    };
+    const acting = tool("act", act);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    const stoppedAt = Date.now();
     await run("stop", name);
-    expect((await acting).isError).toBe(false);
+    expect(Date.now() - stoppedAt).toBeLessThan(6000);
+    expect((await acting).text).toContain("with the same after value");
     await run("rm", name);
     await startManager();
+    const again = await tool("act", act);
+    expect(again.isError, again.text).toBe(false);
+    expect(again.text).toContain("nothing ran again");
     await check();
 
     // The same container starts again after a crash, and is still in the browsers' networks.

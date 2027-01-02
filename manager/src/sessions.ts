@@ -29,6 +29,8 @@ const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
 /** What a person adds at a time. */
 const EXTENSION_MS = 30 * 60_000;
+/** How long a check of the browsers may hold up a start or a stop. Nobody can connect meanwhile. */
+const MAX_SWEEP_WAIT_MS = 1000;
 /** How long a switch to another Chrome waits for what is running. */
 const MAX_SWITCH_WAIT_MS = 60_000;
 
@@ -76,6 +78,13 @@ export const shuttingDown = () =>
     "The server is restarting. Send the same request again in about 10 seconds.",
   );
 
+const reconnecting = () =>
+  new ApiError(
+    503,
+    "browser_reconnecting",
+    "The server has just restarted and is connecting to this browser again. Send the same request again in about 10 seconds.",
+  );
+
 const closedForChrome = () =>
   new ApiError(
     410,
@@ -95,6 +104,8 @@ export class SessionManager {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private closing = false;
+  /** False while browsers that only Docker knows about may still be missing from the store. */
+  private foundAll = true;
   /** Tells the dashboard that another manager process took over. */
   readonly startedAt = new Date().toISOString();
 
@@ -125,7 +136,14 @@ export class SessionManager {
       session.error = "The server restarted while the browser was starting";
       await this.end(session, { status: "failed", reason: "start_failed" });
     }
-    await this.sweep();
+    this.foundAll = false;
+    const first = this.sweep();
+    first
+      .catch((error) => this.log.error({ err: error }, "First sweep failed"))
+      .finally(() => (this.foundAll = true));
+    // One browser that hangs must not keep the others waiting. Until it answers, its session says
+    // that the server is connecting to it again.
+    await Promise.race([first, sleep(MAX_SWEEP_WAIT_MS)]);
     const loop = () => {
       this.sweepTimer = setTimeout(async () => {
         await this.sweep().catch((error) => this.log.error({ err: error }, "Sweep failed"));
@@ -147,13 +165,16 @@ export class SessionManager {
 
   /** Ends every session. */
   async close(): Promise<void> {
-    await this.stopWatching();
+    // Waits for the whole sweep, because it may still find browsers that have to end too.
+    this.stopWatching();
+    await this.sweeping?.catch(() => {});
     await this.endAll(this.store.list());
   }
 
   /** Leaves the open browsers to the next manager process. */
   async handOver(): Promise<void> {
-    await this.stopWatching();
+    this.stopWatching();
+    await Promise.race([this.sweeping?.catch(() => {}), sleep(MAX_SWEEP_WAIT_MS)]);
     for (const { timer, switchTimer } of this.connections.values()) {
       clearTimeout(timer);
       clearTimeout(switchTimer);
@@ -162,10 +183,9 @@ export class SessionManager {
     await this.endAll(this.store.list().filter(({ status }) => status === "idle"));
   }
 
-  private async stopWatching(): Promise<void> {
+  private stopWatching(): void {
     this.closing = true;
     clearTimeout(this.sweepTimer);
-    await this.sweeping?.catch(() => {});
   }
 
   private async endAll(sessions: SessionRecord[]): Promise<void> {
@@ -285,7 +305,7 @@ export class SessionManager {
   /** The session an AI may use with this key. Check again for every call. */
   byKey(principal: Principal, key: string): SessionRecord {
     const session = this.findByKey(principal, key);
-    if (!session) throw notFound();
+    if (!session) throw this.foundAll ? notFound() : reconnecting();
     if (session.controlRevokedAt) {
       throw new ApiError(403, "access_revoked", "The user turned off your access to this browser.");
     }
@@ -461,11 +481,7 @@ export class SessionManager {
     const endpoints = this.connections.get(session.id)?.endpoints;
     if (session.status === "live") {
       if (endpoints) return endpoints;
-      throw new ApiError(
-        503,
-        "browser_reconnecting",
-        "The server has just restarted and is connecting to this browser again. Send the same request again in about 10 seconds.",
-      );
+      throw reconnecting();
     }
     if (session.endReason === "chrome_update") throw closedForChrome();
     throw session.status === "idle"
