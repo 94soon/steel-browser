@@ -1,9 +1,10 @@
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { CommandEngine } from "../commands/engine.js";
+import type { CommandEngine } from "../commands/engine.js";
 import { SECRET_MASK as MASK } from "../commands/secrets.js";
 import { HumanControl } from "./human-control.js";
 import { PersonControl, type PersonInput } from "./person-control.js";
+import { startEngine } from "./test-engine.js";
 
 const chrome = process.env.CHROME_EXECUTABLE_PATH;
 const SITE = "https://bank.test";
@@ -62,19 +63,7 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
   beforeEach(async () => {
     control = new HumanControl();
     control.give("ai");
-    engine = new CommandEngine({
-      browser: () => browser,
-      waitForPageSetup: async () => undefined,
-      endSession: async () => undefined,
-      filesRoot: () => "/tmp",
-      downloadEvents: () => null,
-      released: () => false,
-      quickActionsDone: async () => undefined,
-      control,
-    });
-    engine.prepare("s1");
-    engine.browserLaunched(browser);
-    engine.browserReady();
+    engine = startEngine(browser, control);
     person = new PersonControl(control, engine);
   });
 

@@ -64,6 +64,8 @@ export class PersonControl {
     return {
       holder: this.control.holder,
       unread: this.control.unread,
+      needs: this.control.needs,
+      warnings: this.control.warnings.list(),
       working: this.engine?.busy() ?? false,
       downloading: this.engine?.downloading() ?? false,
     };

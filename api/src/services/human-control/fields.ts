@@ -14,14 +14,14 @@ import type { PersonValues } from "./person-values.js";
 
 const GROUP = "steel-person";
 
-interface Document {
+export interface Document {
   session: CDPSession;
   frameId: string;
   contextId: number;
 }
 
 /** All documents of a tab, those of other sites in frames included. */
-async function documentsOf(tab: Tab): Promise<Document[]> {
+export async function documentsOf(tab: Tab): Promise<Document[]> {
   await tab.session();
   const found: Document[] = [];
   for (const session of tab.sessions()) {
@@ -36,7 +36,7 @@ async function documentsOf(tab: Tab): Promise<Document[]> {
   return found;
 }
 
-async function call<T>(
+export async function callIn<T>(
   { session, contextId }: Document,
   functionDeclaration: string,
   args: unknown[] = [],
@@ -52,7 +52,7 @@ async function call<T>(
 }
 
 export async function rememberFields(tab: Tab): Promise<void> {
-  for (const document of await documentsOf(tab)) await call(document, REMEMBER_FIELDS);
+  for (const document of await documentsOf(tab)) await callIn(document, REMEMBER_FIELDS);
 }
 
 /** Notes which fields the person changed, and what is in them, so that the AI never sees it. */
@@ -102,10 +102,10 @@ export async function withCover<T>(
   const documents = await documentsOf(tab);
   const search = values.forSearch();
   try {
-    await Promise.all(documents.map((document) => call(document, COVER, [search])));
+    await Promise.all(documents.map((document) => callIn(document, COVER, [search])));
     return await capture();
   } finally {
-    await Promise.all(documents.map((document) => call(document, UNCOVER).catch(() => {})));
+    await Promise.all(documents.map((document) => callIn(document, UNCOVER).catch(() => {})));
   }
 }
 
@@ -126,7 +126,7 @@ export async function focusOf(tab: Tab): Promise<Focus> {
   const visited = new Set<Document>();
   for (;;) {
     visited.add(document);
-    const focus = await call<{
+    const focus = await callIn<{
       frame: boolean;
       editable: boolean;
       password: boolean;
@@ -138,7 +138,7 @@ export async function focusOf(tab: Tab): Promise<Focus> {
       document = inner;
       continue;
     }
-    const page = await call<{ origin: string }>(documents[0]!, FOCUS);
+    const page = await callIn<{ origin: string }>(documents[0]!, FOCUS);
     return { ...rest, pageOrigin: page.origin, session: document.session };
   }
 }

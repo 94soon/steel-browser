@@ -27,6 +27,7 @@ import {
   type LegacyControl,
   type LegacyRequest,
 } from "./legacy.js";
+import { needsPerson } from "../human-control/needs-person.js";
 import { hideIn } from "../human-control/person-values.js";
 import { isFinal, type ErrorInfo, type Execution, type ExecutionState } from "./records.js";
 import { combine, errorInfo, within } from "./results.js";
@@ -528,6 +529,8 @@ export class CommandEngine {
       ...(execution.error ? { stopped: execution.error } : {}),
       results: execution.results,
       ...(execution.observe ? { observe: execution.observe } : {}),
+      ...(execution.blockedSites ? { blockedSites: execution.blockedSites } : {}),
+      ...(execution.needsPerson ? { needsPerson: execution.needsPerson } : {}),
       page,
       ...dialogNote(active, execution.tab ? active.tabs.get(execution.tab) : undefined),
       ...heldNote(active),
@@ -635,11 +638,34 @@ export class CommandEngine {
       return;
     }
     execution.page = (await within(pageInfo(active, execution.tab), STEP_MS)) ?? null;
+    const blocked = await within(
+      this.host.control?.warnings.news() ?? Promise.resolve([]),
+      STEP_MS,
+    );
+    if (blocked?.length) {
+      execution.blockedSites = blocked.map(({ site, reason }) => ({ site, reason }));
+    }
+    if (job.observe || job.commands.some(({ command }) => SHOWS_PAGE.has(command))) {
+      await this.lookForNeeds(active, execution);
+    }
     this.finish(
       active,
       execution,
       execution.results.every((result) => result.ok) ? "completed" : "failed",
     );
+  }
+
+  /** Notes what the page needs from a person, for the AI and for whoever watches. */
+  private async lookForNeeds(active: ActiveSession, execution: Execution): Promise<void> {
+    const tab = execution.page ? active.tabs.get(execution.page.tab) : undefined;
+    if (!this.host.control || !tab || tab.blocking || tab.crashed) return;
+    const needs = await within(
+      needsPerson(tab).catch(() => undefined),
+      STEP_MS,
+    );
+    if (needs === undefined) return;
+    this.host.control.needs = needs;
+    if (needs) execution.needsPerson = needs;
   }
 
   private context(active: ActiveSession, job: Job): Context {

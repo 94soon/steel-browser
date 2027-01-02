@@ -1,4 +1,5 @@
 import { PersonValues } from "./person-values.js";
+import { SiteWarnings } from "./site-warnings.js";
 
 /**
  * Who uses the browser. "anyone" is how it always was: a browser without an AI, or one whose owner
@@ -15,9 +16,12 @@ export type Change = "person" | "paused";
  */
 export class HumanControl {
   readonly values = new PersonValues();
+  readonly warnings = new SiteWarnings();
   private current: Holder = "anyone";
   private change?: Change;
   /** Told when the person starts and stops. Nothing between the two is logged. */
+  /** What the page needs from a person, as far as the AI's last look showed. */
+  needs: string | null = null;
   onSwitch?: (holder: Holder) => void;
 
   get holder(): Holder {
@@ -38,6 +42,8 @@ export class HumanControl {
     const wasPerson = this.isPerson;
     this.current = holder;
     if (wasPerson) {
+      this.needs = null;
+      this.warnings.forget();
       this.values.endKeys();
       this.change = "person";
     }
@@ -56,6 +62,8 @@ export class HumanControl {
   clear(): void {
     this.current = "anyone";
     this.change = undefined;
+    this.needs = null;
     this.values.clear();
+    this.warnings.clear();
   }
 }

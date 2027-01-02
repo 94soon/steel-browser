@@ -77,6 +77,9 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
 
   const { control } = options;
   const record = (event: BrowserEventUnion) => {
+    if (event.type === BrowserEventType.RequestFailed && "error" in event) {
+      if (!event.error.canceled) control?.warnings.failed(event.error.url);
+    }
     if (control?.isPerson && event.type !== BrowserEventType.Control) {
       // Later errors name the page that they happened on.
       if (event.type === BrowserEventType.Navigation) errors.add(event);
