@@ -19,6 +19,7 @@ import {
   createWorkerSession,
   currentWorkerSession,
   isReady,
+  notePause,
   setHolder,
   type ControlState,
   type WorkerSession,
@@ -32,8 +33,10 @@ const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
 /** What a person adds at a time, and has at least after taking control. */
 const EXTENSION_MS = 30 * 60_000;
-/** How long a switch to another Chrome waits for what is running. */
-const MAX_SWITCH_WAIT_MS = 60_000;
+/** How long a pause or a switch to another Chrome waits for what is running. */
+const MAX_REST_WAIT_MS = 60_000;
+/** How long Chrome has to answer after a pause. */
+const WAKE_TIMEOUT_MS = 30_000;
 
 interface Connection {
   endpoints?: BrowserEndpoints;
@@ -47,6 +50,14 @@ interface Connection {
   working: number;
   /** Called when the last of them is answered. */
   onRest?: () => void;
+  /** What is connected to the browser through this manager, such as live views. */
+  sockets: Set<{ destroy(): unknown }>;
+  /** Pausing and resuming, one after the other. */
+  turn: Promise<unknown>;
+  /** Set from the moment that someone wants it paused. */
+  pausing?: "person" | "idle";
+  /** How long the last pause was, until the AI was told. */
+  wasPausedFor?: number;
   /** Set while the browser is being removed. */
   stopping?: Promise<void>;
 }
@@ -68,9 +79,15 @@ export type SessionManagerConfig = Pick<
   | "SESSION_TIMEOUT_MS"
   | "MAX_SESSION_TIMEOUT_MS"
   | "IDLE_TIMEOUT_MS"
+  | "PAUSE_TIMEOUT_MS"
 >;
 
-const newConnection = (): Connection => ({ failedChecks: 0, working: 0 });
+const newConnection = (): Connection => ({
+  failedChecks: 0,
+  working: 0,
+  sockets: new Set(),
+  turn: Promise.resolve(),
+});
 
 const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
@@ -90,6 +107,19 @@ const closedForChrome = () =>
 
 const withPerson = () =>
   new ApiError(423, "person_in_control", "The user is using this browser now. Nothing was run.");
+
+const tooOld = () =>
+  new ApiError(
+    501,
+    "not_supported",
+    "This browser was opened before the server could do this. A new browser can.",
+  );
+
+const isPaused = () =>
+  new ApiError(409, "session_paused", "This browser is paused. Resume it first.");
+
+const pausedByPerson = () =>
+  new ApiError(423, "paused_by_person", "The user paused this browser. Nothing was run.");
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -120,6 +150,17 @@ export class SessionManager {
 
   get idleTimeoutMs(): number {
     return this.config.IDLE_TIMEOUT_MS;
+  }
+
+  /** What happens when nobody uses a browser, in words. */
+  describeIdle(): string {
+    const minutes = (time: number) => `${Math.round(time / 60_000)} minutes`;
+    const { IDLE_TIMEOUT_MS: idle, PAUSE_TIMEOUT_MS: pause } = this.config;
+    return pause > 0
+      ? `It pauses when it isn't used for ${minutes(
+          idle,
+        )} and goes on with your next call, but it closes after ${minutes(pause)} of pause.`
+      : `It closes when it isn't used for ${minutes(idle)}.`;
   }
 
   get maxSessions(): number {
@@ -220,8 +261,11 @@ export class SessionManager {
       throw new ApiError(409, "session_exists", "A session with this ID already exists.");
     }
     // No await between this check and the insert below, so parallel requests can't pass it.
-    const active = this.store.list().filter((session) => !session.stopped);
-    if (active.length >= this.config.MAX_SESSIONS) {
+    const active = this.store
+      .list()
+      .filter(({ stopped, endReason }) => !stopped && endReason !== "made_room");
+    const room = active.length >= this.config.MAX_SESSIONS ? this.leastNeeded(active) : undefined;
+    if (active.length - (room ? 1 : 0) >= this.config.MAX_SESSIONS) {
       const closing = Math.min(...active.map((session) => this.closesAt(session)));
       const time = new Date(Math.max(closing, Date.now())).toISOString();
       throw new ApiError(
@@ -250,6 +294,8 @@ export class SessionManager {
     this.connections.set(id, connection);
     this.store.save(session);
     try {
+      // Before the new one starts, so that the computer's memory is enough for both.
+      if (room) await this.end(room, { status: "released", reason: "made_room" });
       await this.launch(session, connection, options);
     } catch (error) {
       if (session.status === "idle") {
@@ -268,6 +314,14 @@ export class SessionManager {
     }
     this.log.info({ sessionId: id }, "Session is live");
     return session;
+  }
+
+  /** The browser that was paused first because nobody used it. */
+  private leastNeeded(sessions: SessionRecord[]): SessionRecord | undefined {
+    return sessions
+      .filter(({ pausedBy, endedAt }) => pausedBy === "idle" && !endedAt)
+      .filter(({ id }) => !this.connections.get(id)?.pausing)
+      .sort((a, b) => a.pausedAt! - b.pausedAt!)[0];
   }
 
   list(principal: Principal): SessionRecord[] {
@@ -304,7 +358,149 @@ export class SessionManager {
   forAi(principal: Principal, key: string): SessionRecord {
     const session = this.byKey(principal, key);
     if (session.personSince) throw withPerson();
+    if (this.pausedBy(session) === "person") throw pausedByPerson();
     return session;
+  }
+
+  private pausedBy(session: SessionRecord): "person" | "idle" | undefined {
+    return session.pausedBy ?? this.connections.get(session.id)?.pausing;
+  }
+
+  /**
+   * Stops a browser after what is running in it. What arrives while it is paused is refused, so
+   * nothing that was sent in the meantime happens when it goes on.
+   */
+  pause(session: SessionRecord, by: "person" | "idle"): Promise<void> {
+    const connection = this.connections.get(session.id);
+    if (!connection) return Promise.resolve();
+    // From now on, nothing of the AI starts if it was a person.
+    if (!session.pausedBy) connection.pausing = by;
+    return this.inTurn(connection, async () => {
+      try {
+        if (session.endedAt) return;
+        if (session.pausedAt) {
+          // Someone who pauses everything means this one too.
+          if (by === "person") session.pausedBy = by;
+          return this.store.save(session);
+        }
+        await this.pauseNow(session, connection, by);
+      } finally {
+        connection.pausing = undefined;
+      }
+    });
+  }
+
+  private async pauseNow(
+    session: SessionRecord,
+    connection: Connection,
+    by: "person" | "idle",
+  ): Promise<void> {
+    const endpoints = this.liveEndpoints(session);
+    if (!(await this.rested(connection))) {
+      throw new ApiError(409, "still_working", "The AI's steps take too long. Try again soon.");
+    }
+    // Someone used it after the time was up.
+    if (by === "idle" && Date.now() < this.closesAt(session)) return;
+    const control = await notePause(endpoints);
+    if (!control) throw tooOld();
+    if (control.downloading) {
+      throw new ApiError(409, "downloading", "The browser is downloading a file. Try again soon.");
+    }
+    clearTimeout(connection.timer);
+    for (const socket of connection.sockets) socket.destroy();
+    await this.runner.pause(session.id);
+    session.pausedAt = Date.now();
+    session.pausedBy = by;
+    this.store.save(session);
+    this.log.info({ sessionId: session.id, by }, "Paused");
+  }
+
+  /** Lets a paused browser go on. An AI can't do that after a person paused it. */
+  wake(session: SessionRecord, by: Actor): Promise<void> {
+    const connection = this.connections.get(session.id);
+    if (!connection || (!session.pausedAt && !connection.pausing)) return Promise.resolve();
+    return this.inTurn(connection, async () => {
+      if (!session.pausedAt || session.endedAt) return;
+      if (by.via === "mcp" && session.pausedBy === "person") throw pausedByPerson();
+      if (this.closing) throw shuttingDown();
+      const pausedFor = Date.now() - session.pausedAt;
+      try {
+        await this.runner.unpause(session.id);
+        await this.answers(session, connection);
+      } catch (error) {
+        await this.fail(
+          session,
+          "unresponsive",
+          `The browser did not go on after a pause. ${message(error)}`,
+        );
+      }
+      if (session.endedAt) return;
+      session.pausedAt = session.pausedBy = undefined;
+      // The time that it stood still doesn't count, except toward the longest time.
+      session.expiresAt = Math.min(session.expiresAt + pausedFor, this.maxExpiresAt(session));
+      connection.wasPausedFor = pausedFor;
+      this.touch(session, by);
+      this.scheduleTimeout(session, connection);
+      this.log.info({ sessionId: session.id, by, pausedFor }, "Went on after a pause");
+      // The AI's access was turned off while the browser could not be told.
+      if (session.controlRevokedAt && connection.control && connection.endpoints) {
+        await this.hold(session, connection.endpoints, "person");
+      }
+    });
+  }
+
+  /** How long the browser was paused, if the AI doesn't know it yet. */
+  tellPause(session: SessionRecord): number | undefined {
+    const connection = this.connections.get(session.id);
+    const time = connection?.wasPausedFor;
+    if (connection) connection.wasPausedFor = undefined;
+    return time;
+  }
+
+  /** Waits until Chrome answers, and connects to it if another manager had paused it. */
+  private async answers(session: SessionRecord, connection: Connection): Promise<void> {
+    const deadline = Date.now() + WAKE_TIMEOUT_MS;
+    for (;;) {
+      try {
+        if (connection.endpoints) {
+          const { id } = await chromeProcess(connection.endpoints);
+          if (id !== session.chromeId) throw new Error("Chrome was closed or crashed");
+          return;
+        }
+        const instance = (await this.runner.list()).find((one) => one.sessionId === session.id);
+        if (!instance?.endpoints) throw new Error(instance?.exit ?? "The browser is gone");
+        return await this.resume(session, connection, instance);
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        await sleep(READY_POLL_MS);
+      }
+    }
+  }
+
+  private inTurn(connection: Connection, run: () => Promise<void>): Promise<void> {
+    const result = connection.turn.then(run);
+    connection.turn = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Waits for what an AI or the API is doing. False when that takes too long. */
+  private async rested(connection: Connection): Promise<boolean> {
+    if (connection.working > 0) {
+      let timer: NodeJS.Timeout | undefined;
+      await new Promise<void>((resolve) => {
+        connection.onRest = resolve;
+        timer = setTimeout(resolve, MAX_REST_WAIT_MS);
+      });
+      clearTimeout(timer);
+    }
+    return connection.working === 0;
+  }
+
+  /** Remembers a connection to the browser, so that it can be cut before a pause. */
+  addSocket(session: SessionRecord, socket: { destroy(): unknown }): () => void {
+    const sockets = this.connections.get(session.id)?.sockets;
+    sockets?.add(socket);
+    return () => sockets?.delete(socket);
   }
 
   /** Gives the browser to the person. The AI can't use it until the person hands it back. */
@@ -350,13 +546,7 @@ export class SessionManager {
     const control = await setHolder(endpoints, holder);
     const connection = this.connections.get(session.id);
     if (connection) connection.control = control;
-    if (!control) {
-      throw new ApiError(
-        501,
-        "not_supported",
-        "This browser was opened before the server could do this. A new browser can.",
-      );
-    }
+    if (!control) throw tooOld();
   }
 
   /** As far as the browser's longest time allows. */
@@ -382,7 +572,8 @@ export class SessionManager {
     if (!session.endedAt) await this.runner.markRevoked(session.id);
     // So that what the person types from now on stays hidden if the AI gets its access back.
     const connection = this.connections.get(session.id);
-    if (session.status === "live" && connection?.endpoints && connection.control) {
+    const canBeTold = session.status === "live" && !session.pausedAt;
+    if (canBeTold && connection?.endpoints && connection.control) {
       await this.hold(session, connection.endpoints, "person");
     }
   }
@@ -481,13 +672,7 @@ export class SessionManager {
     clearTimeout(connection.switchTimer);
     connection.switchTimer = setTimeout(
       async () => {
-        if (connection.working > 0) {
-          await new Promise<void>((resolve) => {
-            connection.onRest = resolve;
-            connection.switchTimer = setTimeout(resolve, MAX_SWITCH_WAIT_MS);
-          });
-          clearTimeout(connection.switchTimer);
-        }
+        await this.rested(connection);
         await this.end(session, { status: "released", reason: "chrome_update" });
       },
       Math.max(0, session.switchAt - Date.now()),
@@ -498,20 +683,25 @@ export class SessionManager {
     return session.maxExpiresAt ?? session.createdAt + this.config.MAX_SESSION_TIMEOUT_MS;
   }
 
-  /** When the session ends because of no use, if nobody uses it from now on. */
+  /** When the session is paused or ends because of no use, if nobody uses it from now on. */
   private idleAt({ lastUsedAt, keepUntil = 0 }: SessionRecord): number {
     return Math.max(lastUsedAt + this.config.IDLE_TIMEOUT_MS, keepUntil);
   }
 
   /** When the session ends if nobody uses it from now on. */
   private closesAt(session: SessionRecord): number {
-    const { endedAt, expiresAt, switchAt = Infinity } = session;
+    const { endedAt, expiresAt, pausedAt, switchAt = Infinity } = session;
+    if (!endedAt && pausedAt) {
+      const pauseEnd = pausedAt + this.config.PAUSE_TIMEOUT_MS;
+      return Math.min(pauseEnd, switchAt, this.maxExpiresAt(session));
+    }
     return endedAt ?? Math.min(expiresAt, switchAt, this.idleAt(session));
   }
 
-  private closesBecause(session: SessionRecord): "chrome_update" | "idle" | "timeout" {
+  private closesBecause(session: SessionRecord): "chrome_update" | "idle" | "timeout" | "paused" {
     const closesAt = this.closesAt(session);
     if (closesAt === session.switchAt) return "chrome_update";
+    if (session.pausedAt) return "paused";
     return closesAt === session.expiresAt ? "timeout" : "idle";
   }
 
@@ -528,6 +718,7 @@ export class SessionManager {
     const endpoints = this.liveEndpoints(session);
     if (this.isSwitching(session)) throw closedForChrome();
     const connection = this.connections.get(session.id)!;
+    if (connection.pausing) throw isPaused();
     this.touch(session, by);
     connection.working += 1;
     return {
@@ -550,12 +741,16 @@ export class SessionManager {
           : session.personSince
           ? ("person" as const)
           : ("ai" as const),
+      paused: session.pausedBy,
     };
   }
 
   /** The browser behind a session, for a caller who may use it. */
   liveEndpoints(session: SessionRecord): BrowserEndpoints {
     const endpoints = this.connections.get(session.id)?.endpoints;
+    if (session.status === "live" && session.pausedAt) {
+      throw isPaused();
+    }
     if (session.status === "live") {
       if (endpoints) return endpoints;
       throw new ApiError(
@@ -597,11 +792,18 @@ export class SessionManager {
       timeout: session.expiresAt - session.createdAt,
       closesAt: new Date(this.closesAt(session)).toISOString(),
       idleTimeout: this.config.IDLE_TIMEOUT_MS,
+      pauseTimeout: this.config.PAUSE_TIMEOUT_MS,
+      ...(session.pausedAt &&
+        !session.endedAt && {
+          pausedAt: new Date(session.pausedAt).toISOString(),
+          pausedBy: session.pausedBy,
+        }),
       ...(!session.endedAt && {
         ...this.timeLeft(session),
         canExtend:
           session.status === "live" &&
           !session.switchAt &&
+          !session.pausedAt &&
           this.closesAt(session) < this.maxExpiresAt(session),
       }),
       chromeVersion: session.chromeVersion,
@@ -660,7 +862,9 @@ export class SessionManager {
       ...options,
       sessionId: session.id,
     });
-    if (session.controlKeyHash) connection.control = await setHolder(endpoints, "ai");
+    connection.control = session.controlKeyHash
+      ? await setHolder(endpoints, "ai")
+      : await controlState(endpoints);
     const chrome = await chromeProcess(endpoints);
     session.chromeId = chrome.id;
     session.chromeVersion = chrome.version;
@@ -775,21 +979,29 @@ export class SessionManager {
     instance: BrowserInstance | undefined,
   ): Promise<void> {
     const now = Date.now();
-    if (now >= session.expiresAt) {
+    if (!session.pausedAt && now >= session.expiresAt) {
       // Timers stand still while a laptop sleeps.
       return this.end(session, { status: "released", reason: "timeout" });
     }
-    if (session.switchAt && now >= session.switchAt + MAX_SWITCH_WAIT_MS) {
+    if (session.switchAt && now >= session.switchAt + MAX_REST_WAIT_MS) {
       return this.end(session, { status: "released", reason: "chrome_update" });
     }
+    const connection = this.connections.get(session.id);
+    if (!connection) return;
     if (now >= this.closesAt(session) && !this.isSwitching(session)) {
-      return this.end(session, { status: "released", reason: "idle" });
+      if (session.pausedAt) return this.end(session, { status: "released", reason: "paused" });
+      // Before this manager is connected to it, it can't be paused.
+      const canRest = connection.endpoints || this.config.PAUSE_TIMEOUT_MS === 0;
+      if (canRest) return this.restOrEnd(session, connection);
     }
     if (!instance?.endpoints) {
       return this.fail(session, "browser_exited", instance?.exit ?? "The browser is gone");
     }
-    const connection = this.connections.get(session.id);
-    if (!connection) return;
+    if (connection.pausing) return;
+    if (instance.paused !== undefined && instance.paused !== Boolean(session.pausedAt)) {
+      return this.followPause(session, connection);
+    }
+    if (session.pausedAt) return;
     try {
       if (!connection.endpoints) return await this.resume(session, connection, instance);
       const { id: current } = await chromeProcess(instance.endpoints);
@@ -807,6 +1019,45 @@ export class SessionManager {
         );
       }
     }
+  }
+
+  private async restOrEnd(session: SessionRecord, connection: Connection): Promise<void> {
+    if (connection.pausing || connection.working > 0) return;
+    if (this.config.PAUSE_TIMEOUT_MS > 0) {
+      try {
+        return await this.pause(session, "idle");
+      } catch (error) {
+        // It is not idle after all. The next sweep looks again.
+        const busy = ["downloading", "still_working"];
+        if (error instanceof ApiError && busy.includes(error.code)) return;
+        this.log.warn({ sessionId: session.id, reason: message(error) }, "Could not pause");
+      }
+    }
+    await this.end(session, { status: "released", reason: "idle" });
+  }
+
+  /** The manager stopped between a pause and its record, or someone paused it in Docker. */
+  private followPause(session: SessionRecord, connection: Connection): Promise<void> {
+    return this.inTurn(connection, async () => {
+      // Asked again, because it may have changed since the sweep began.
+      const instance = (await this.runner.list()).find((one) => one.sessionId === session.id);
+      if (!instance?.endpoints || session.endedAt) return;
+      if (instance.paused && !session.pausedAt) {
+        session.pausedAt = Date.now();
+        // Nobody knows who it was, so it waits for a person.
+        session.pausedBy = "person";
+        clearTimeout(connection.timer);
+      } else if (!instance.paused && session.pausedAt) {
+        session.expiresAt = Math.min(
+          session.expiresAt + Date.now() - session.pausedAt,
+          this.maxExpiresAt(session),
+        );
+        session.pausedAt = session.pausedBy = undefined;
+        session.lastUsedAt = Date.now();
+        if (connection.endpoints) this.scheduleTimeout(session, connection);
+      }
+      this.store.save(session);
+    });
   }
 
   private fail(session: SessionRecord, reason: EndReason, error: string): Promise<void> {
@@ -854,6 +1105,8 @@ export class SessionManager {
     }
     const { endpoints, details, control, chrome, isLive } = await this.reconnect(instance);
     if (session.endedAt) return;
+    // Unknown when it was paused as this manager found it.
+    session.chromeId ??= chrome.id;
     if (!isLive || chrome.id !== session.chromeId) {
       return this.fail(session, "browser_exited", "Chrome was closed or crashed");
     }
@@ -888,8 +1141,8 @@ export class SessionManager {
     if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
     if (!(expiresAt > Date.now())) return false;
     try {
-      const { endpoints, details, control, chrome, isLive } = await this.reconnect(instance);
-      if (!isLive) return false;
+      const connected = instance.paused ? undefined : await this.reconnect(instance);
+      if (connected && !connected.isLive) return false;
       const openedBy: Actor = JSON.parse(metadata.openedBy ?? '{"via":"api"}');
       const session: SessionRecord = {
         id: sessionId,
@@ -904,15 +1157,21 @@ export class SessionManager {
         // When it was really used last is not known any more.
         lastUsedAt: Date.now(),
         lastUsedBy: openedBy,
-        chromeId: chrome.id,
-        chromeVersion: chrome.version,
+        ...(connected
+          ? { chromeId: connected.chrome.id, chromeVersion: connected.chrome.version }
+          : // Nobody knows who paused it, so it waits for a person.
+            { pausedAt: Date.now(), pausedBy: "person" }),
         stopped: false,
       };
-      this.followHolder(session, control);
-      const connection = { ...newConnection(), endpoints, details, control };
+      const connection: Connection = newConnection();
+      if (connected) {
+        const { endpoints, details, control } = connected;
+        this.followHolder(session, control);
+        Object.assign(connection, { endpoints, details, control });
+        this.scheduleTimeout(session, connection);
+      }
       this.connections.set(sessionId, connection);
       this.store.save(session);
-      this.scheduleTimeout(session, connection);
       this.log.info({ sessionId }, "Picked up a running session");
       return true;
     } catch (error) {

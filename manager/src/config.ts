@@ -27,8 +27,14 @@ const envSchema = z.object({
     // Longer delays overflow setTimeout.
     z.number().max(2 ** 31 - 1),
   ),
-  // When a session ends because neither an AI nor a person uses it.
+  // When a browser is paused because neither an AI nor a person uses it.
   IDLE_TIMEOUT_MS: positiveInt(15 * 60_000),
+  // How long a browser stays paused before it closes. With 0, one that nobody uses closes at once.
+  PAUSE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(60 * 60_000),
   INSTANCE_NAME: z
     .string()
     // Longer names don't fit in a host name together with the session's ID.

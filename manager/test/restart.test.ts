@@ -32,7 +32,7 @@ let killed: Manager[];
 
 /** Everything that one manager process holds. The browsers belong to the runner. */
 async function startManager(env: Record<string, string> = {}) {
-  const config = loadConfig({ API_KEY: KEY, ...env });
+  const config = loadConfig({ API_KEY: KEY, PAUSE_TIMEOUT_MS: "0", ...env });
   const store = new SqliteSessionStore(dir, "default");
   const sessions = new SessionManager(runner, config, log, store);
   const authenticate = apiKeyAuthenticator(KEY);

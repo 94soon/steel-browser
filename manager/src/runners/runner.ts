@@ -26,6 +26,8 @@ export interface BrowserInstance {
   metadata: Record<string, string>;
   /** Whether it has the mark that `markRevoked` sets. */
   revoked: boolean;
+  /** Everything in it stands still. Its API can't answer. */
+  paused?: boolean;
   /** Missing once the browser's environment has stopped. */
   endpoints?: BrowserEndpoints;
   /** Why it stopped, when it has. */
@@ -53,6 +55,10 @@ export interface BrowserRunner {
   markRevoked(sessionId: string): Promise<void>;
   /** Takes that note back. Does nothing when there is none. */
   unmarkRevoked(sessionId: string): Promise<void>;
+  /** Stops everything in it from running, and keeps it in memory. */
+  pause(sessionId: string): Promise<void>;
+  /** Lets it run again. Does nothing when it isn't paused. */
+  unpause(sessionId: string): Promise<void>;
   /** Removes everything that belongs to the session. Does nothing when it is already gone. */
   stop(sessionId: string): Promise<void>;
   /** Everything this manager has started that has not been removed, stopped ones included. */

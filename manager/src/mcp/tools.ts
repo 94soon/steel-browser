@@ -241,10 +241,9 @@ export class BrowserTools {
           ...(minutes && { timeout: Math.round(minutes * 60_000) }),
         };
         const { session, controlKey } = await sessions.createForAi(principal, options, by);
-        const idle = Math.round(sessions.idleTimeoutMs / 60_000);
         const head =
           `browser_key: ${controlKey}\n` +
-          `It closes when it isn't used for ${idle} minutes, and in any case at ${new Date(
+          `${sessions.describeIdle()} In any case it closes at ${new Date(
             session.expiresAt,
           ).toISOString()} unless the user adds time in the dashboard.\n` +
           `If the user can't see the live view here, it is also at ${dashboardUrl} on the computer that runs the server.`;
@@ -275,8 +274,10 @@ export class BrowserTools {
       },
       guard("show_browser", async ({ browser_key: key }: { browser_key: string }) => {
         const session = sessions.byKey(principal, key);
-        sessions.liveEndpoints(session);
-        sessions.touch(session, by);
+        if (!session.pausedAt) {
+          sessions.liveEndpoints(session);
+          sessions.touch(session, by);
+        }
         return answer(
           `browser_key: ${key}\nThe live view is shown if this app supports it. It is also at ${dashboardUrl} on the computer that runs the server.`,
         );
@@ -569,6 +570,9 @@ export class BrowserTools {
   ): Promise<Result> {
     const { sessions } = this.options;
     const session = sessions.forAi(principal, key);
+    await sessions.wake(session, actor(principal));
+    // It may have been taken over or closed while it woke up.
+    sessions.forAi(principal, key);
     const { endpoints, done } = sessions.beginWork(session, actor(principal));
     const result = await call(endpoints, session.id).finally(done);
     // Steps can take minutes, and the access may have been turned off or taken over since.
@@ -581,6 +585,20 @@ export class BrowserTools {
   private async viewPage(): Promise<string> {
     const key = JSON.stringify(await this.signing.publicKey());
     return this.view.replace("/* SERVER_KEY */ null", () => key);
+  }
+
+  private pausedFor(principal: Principal, key: string): { type: "text"; text: string }[] {
+    const session = this.options.sessions.findByKey(principal, key);
+    const time = session && this.options.sessions.tellPause(session);
+    if (time === undefined) return [];
+    const minutes = Math.round(time / 60_000);
+    const duration = minutes < 1 ? "less than a minute" : `${minutes} min`;
+    return [
+      {
+        type: "text",
+        text: `This browser was paused for ${duration} before this call. Pages that stay connected, such as chats, may need a reload, and a site may have signed the user out.`,
+      },
+    ];
   }
 
   private endsSoon(principal: Principal, key: string): { type: "text"; text: string }[] {
@@ -619,6 +637,7 @@ export class BrowserTools {
       try {
         if (sessions.isClosing) throw shuttingDown();
         const result = await run(args);
+        if (key) result.content.push(...this.pausedFor(principal, key));
         if (key) result.content.push(...this.endsSoon(principal, key));
         log.info({ ...entry, ms: Date.now() - startedAt }, "Tool call");
         return result;
@@ -644,6 +663,9 @@ function explain(error: unknown): string {
   }
   if (error.code === "person_in_control") {
     return "The user is using this browser themselves now, so you can't read or change it. Don't try again by yourself and don't open another browser for this. Tell the user that you go on with the same browser_key when they have pressed \"Hand back to AI\" and told you so.";
+  }
+  if (error.code === "paused_by_person") {
+    return `${error.message} Stop, and don't open another browser for this. Tell the user that you go on with the same browser_key when they have resumed it in the live view or the dashboard and told you so.`;
   }
   if (error.code === "read_first") {
     return error.message.replace(

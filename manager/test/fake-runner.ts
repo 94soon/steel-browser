@@ -17,6 +17,9 @@ export interface FakeBrowser {
   exit?: string;
   /** Who uses it, and "unknown" in a browser from before people could take control. */
   holder: "anyone" | "ai" | "person" | "unknown";
+  downloading: boolean;
+  /** Everything that is asked of it now waits forever, so a test that does it fails. */
+  paused: boolean;
   /** What a person did in it. */
   input: any[];
   /** What the next question about the focus gets. */
@@ -48,6 +51,8 @@ export class FakeRunner implements BrowserRunner {
   exitOnStart?: string;
   stopError?: Error;
   unmarkError?: Error;
+  pauseError?: Error;
+  readonly pauses: string[] = [];
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
     await this.startDelay;
@@ -72,6 +77,16 @@ export class FakeRunner implements BrowserRunner {
     this.revoked.delete(sessionId);
   }
 
+  async pause(sessionId: string): Promise<void> {
+    if (this.pauseError) throw this.pauseError;
+    this.browsers.get(sessionId)!.paused = true;
+    this.pauses.push(sessionId);
+  }
+
+  async unpause(sessionId: string): Promise<void> {
+    this.browsers.get(sessionId)!.paused = false;
+  }
+
   async stop(sessionId: string): Promise<void> {
     if (this.stopError) throw this.stopError;
     this.stopped.push(sessionId);
@@ -80,10 +95,11 @@ export class FakeRunner implements BrowserRunner {
   }
 
   async list(): Promise<BrowserInstance[]> {
-    return [...this.browsers.values()].map(({ spec, endpoints, exit }) => ({
+    return [...this.browsers.values()].map(({ spec, endpoints, exit, paused }) => ({
       sessionId: spec.sessionId,
       metadata: spec.metadata,
       revoked: this.revoked.has(spec.sessionId),
+      paused,
       ...(exit ? { exit } : { endpoints }),
     }));
   }
@@ -100,6 +116,7 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
   const server = http.createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
+    if (browser.paused) return;
     const url = request.url!;
     const reply = (value: unknown) => {
       response.setHeader("content-type", "application/json");
@@ -139,7 +156,7 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
       const sent = body && JSON.parse(body);
       if (url === "/v1/control") {
         browser.holder = sent.holder ?? browser.holder;
-        return reply({ holder: browser.holder, working: false, downloading: false });
+        return reply({ holder: browser.holder, working: false, downloading: browser.downloading });
       }
       if (url.startsWith("/v1/control/focus")) return reply(browser.focus);
       browser.input.push(sent);
@@ -181,6 +198,8 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
     requests: [],
     chrome: 1,
     holder: "anyone",
+    downloading: false,
+    paused: false,
     input: [],
     focus: {},
     pages: [{ id: "page-1", type: "page", url: "https://shop.example/", title: "Shop" }],

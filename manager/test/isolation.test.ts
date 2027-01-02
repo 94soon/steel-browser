@@ -36,7 +36,11 @@ let logged: string;
 
 async function start(env: Record<string, string> = {}) {
   const log = pino({}, { write: (line: string) => void (logged += line) });
-  sessions = new SessionManager(runner, loadConfig({ API_KEY: KEY, ...env }), log);
+  sessions = new SessionManager(
+    runner,
+    loadConfig({ API_KEY: KEY, PAUSE_TIMEOUT_MS: "0", ...env }),
+    log,
+  );
   const authenticate = apiKeyAuthenticator(KEY);
   tools = await BrowserTools.create({
     sessions,

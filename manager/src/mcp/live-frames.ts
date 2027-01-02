@@ -184,6 +184,11 @@ export class LiveFrames {
     return screencast.next(wanted);
   }
 
+  /** Lets go of one browser. */
+  stop(sessionId: string): void {
+    this.screencasts.get(sessionId)?.close();
+  }
+
   close(): void {
     this.closed = true;
     for (const screencast of [...this.screencasts.values()]) screencast.close();

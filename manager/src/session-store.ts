@@ -8,6 +8,8 @@ export type EndReason =
   | "timeout"
   | "idle"
   | "chrome_update"
+  | "paused"
+  | "made_room"
   | "manager_shutdown"
   | "start_failed"
   | "browser_exited"
@@ -40,6 +42,10 @@ export interface SessionRecord {
   keepUntil?: number;
   /** A person chose to close it then, because it has another Chrome than new browsers get. */
   switchAt?: number;
+  /** Since when everything in the browser stands still. */
+  pausedAt?: number;
+  /** "idle" when nobody used it. One that a person paused goes on only when a person says so. */
+  pausedBy?: "person" | "idle";
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;

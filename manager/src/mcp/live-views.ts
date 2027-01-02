@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { Actor, Principal } from "../auth.js";
@@ -10,6 +11,7 @@ import { LiveFrames } from "./live-frames.js";
 import { BadMessage, ViewChannel, type SigningKeys } from "./view-channel.js";
 
 const FRAME_WAIT_MS = 8000;
+const PAUSE_POLL_MS = 200;
 /** A view that was silent for this long is probably closed. */
 const SILENT_MS = 20_000;
 
@@ -33,7 +35,7 @@ const sites = z.object({ origin: z.string(), pageOrigin: z.string() });
 /** What a view sends, once it is decrypted. The browser checks the events themselves. */
 const watchMessage = z.object({ version: z.string().optional(), state: z.string().optional() });
 const actMessage = z.discriminatedUnion("do", [
-  z.object({ do: z.enum(["take", "hand_back"]) }),
+  z.object({ do: z.enum(["take", "hand_back", "pause", "resume"]) }),
   z.object({ do: z.literal("focus"), target: z.string() }),
   z.object({
     do: z.literal("input"),
@@ -137,7 +139,7 @@ export class LiveViews {
     let session: SessionRecord | undefined;
     try {
       session = sessions.byKey(principal, key);
-      sessions.liveEndpoints(session);
+      if (!session.pausedAt) sessions.liveEndpoints(session);
       return await run(session);
     } catch (error) {
       if (error instanceof BadMessage) return { status: "reopen" };
@@ -161,16 +163,27 @@ export class LiveViews {
   ): Promise<{ value: object; picture?: Uint8Array }> {
     const { sessions, allowTyping } = this.options;
     const { version, state } = watchMessage.parse(message);
-    const endpoints = sessions.liveEndpoints(session);
     const control = () => sessions.controlOf(session);
     const stateNow = () => JSON.stringify(control());
+    const isNews = () => state !== undefined && stateNow() !== state;
+    if (session.pausedAt) {
+      // Nothing moves, and looking doesn't wake it up.
+      this.frames.stop(session.id);
+      const deadline = Date.now() + (version || state ? FRAME_WAIT_MS : 0);
+      while (session.pausedAt && !isNews() && Date.now() < deadline && !sessions.isClosing) {
+        await sleep(PAUSE_POLL_MS);
+      }
+      const now = { ...control(), ...sessions.timeLeft(session), typing: allowTyping };
+      return { value: { status: "live", state: stateNow(), ...now } };
+    }
+    const endpoints = sessions.liveEndpoints(session);
     const frame = await this.frames.next(session.id, endpoints.cdp, {
       after: version,
       waitMs: FRAME_WAIT_MS,
       tabUrl: session.personSince ? undefined : this.lastUrl.get(endpoints),
       // A person sees the tab that a click of theirs opened.
       followNew: session.personSince !== undefined,
-      isNews: () => state !== undefined && stateNow() !== state,
+      isNews,
     });
     const { image, ...page } = frame ?? {};
     return {
@@ -204,8 +217,12 @@ export class LiveViews {
         }
         return { done: true, focus: await focusOf(endpoints, action.target) };
       }
+      // Everything here comes from a person, also in an app for AI.
+      const person: Actor = { ...by, via: "link" };
+      if (action.do === "pause") await sessions.pause(session, "person");
+      else await sessions.wake(session, person);
       if (action.do === "take") await sessions.takeControl(session, by);
-      else await sessions.handBack(session, by);
+      if (action.do === "hand_back") await sessions.handBack(session, by);
       return { done: true, holder: sessions.controlOf(session).holder };
     } catch (error) {
       return { problem: error instanceof ApiError ? error.code : "internal_error" };

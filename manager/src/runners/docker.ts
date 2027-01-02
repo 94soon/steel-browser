@@ -47,7 +47,13 @@ export interface DockerRunnerOptions {
 }
 
 interface ContainerDetails {
-  State: { Running: boolean; Status: string; ExitCode: number; OOMKilled: boolean };
+  State: {
+    Running: boolean;
+    Paused: boolean;
+    Status: string;
+    ExitCode: number;
+    OOMKilled: boolean;
+  };
   Config: { Labels: Record<string, string> };
   NetworkSettings: { Ports: Record<string, { HostIp: string; HostPort: string }[] | null> };
 }
@@ -183,8 +189,20 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
     await this.request("DELETE", `/volumes/${this.revokedMark(sessionId)}`, undefined, [404]);
   }
 
+  async pause(sessionId: string): Promise<void> {
+    await this.request("POST", `/containers/${this.name(sessionId)}/pause`);
+  }
+
+  async unpause(sessionId: string): Promise<void> {
+    // 409 and 500 are how Docker says that the container isn't paused.
+    const allowed = [409, 500];
+    await this.request("POST", `/containers/${this.name(sessionId)}/unpause`, undefined, allowed);
+  }
+
   async stop(sessionId: string): Promise<void> {
     const name = this.name(sessionId);
+    // A paused one would not notice that it has to stop.
+    await this.request("POST", `/containers/${name}/unpause`, undefined, [404, 409, 500]);
     await this.request("DELETE", `/containers/${name}-firewall?force=1`, undefined, [404, 409]);
     // 304: already stopped. 404: already gone. 409: another call is removing it.
     await this.request(
@@ -299,7 +317,8 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
     }
     const metadata = JSON.parse(details.Config.Labels[METADATA_LABEL] ?? "{}");
     if (details.State.Running) {
-      return { sessionId, metadata, endpoints: this.endpoints(name, details) };
+      const { Paused: paused } = details.State;
+      return { sessionId, metadata, paused, endpoints: this.endpoints(name, details) };
     }
     if (details.State.Status === "created") {
       return { sessionId, metadata, exit: "The browser container has not started" };

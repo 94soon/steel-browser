@@ -165,6 +165,10 @@ async function controlRequest<Result>(
 export const controlState = (endpoints: BrowserEndpoints) =>
   controlRequest<ControlState>(endpoints, "");
 
+/** The AI then has to read the page again before it changes anything. */
+export const notePause = (endpoints: BrowserEndpoints) =>
+  controlRequest<ControlState>(endpoints, "", { change: "paused" });
+
 export const setHolder = (endpoints: BrowserEndpoints, holder: Holder) =>
   controlRequest<ControlState>(endpoints, "", { holder });
 
