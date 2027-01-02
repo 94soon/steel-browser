@@ -12,7 +12,7 @@ import type { Actor, Principal } from "../auth.js";
 import { ApiError } from "../errors.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
-import type { SessionManager } from "../sessions.js";
+import { shuttingDown, type SessionManager } from "../sessions.js";
 import {
   describeExecution,
   MAX_TEXT,
@@ -375,7 +375,16 @@ export class BrowserTools {
               maxChars: MAX_TEXT,
             },
           }[args.as];
-          const execution = await run(args.browser_key, { commands: [command] });
+          const execution = await run(args.browser_key, { commands: [command] }).catch((error) => {
+            // A browser that stayed open through an update doesn't know newer commands.
+            throw args.as === "pdf" && error instanceof ApiError && error.code === "invalid_request"
+              ? new ApiError(
+                  409,
+                  "browser_outdated",
+                  "This browser was opened before the server learned to read PDFs. Call open_browser and open the PDF there.",
+                )
+              : error;
+          });
           return report(execution, args.offset);
         },
       ),
@@ -494,6 +503,7 @@ export class BrowserTools {
   /** Watching doesn't count as use. Otherwise a chat left open would keep its browser open. */
   private async liveFrame(principal: Principal, key: string, version: string | undefined) {
     const { sessions } = this.options;
+    if (sessions.isClosing) return { status: "retry" };
     let session: SessionRecord | undefined;
     try {
       session = sessions.byKey(principal, key);
@@ -534,6 +544,7 @@ export class BrowserTools {
         sessionId: key && sessions.findByKey(principal, key)?.id,
       };
       try {
+        if (sessions.isClosing) throw shuttingDown();
         const result = await run(args);
         log.info({ ...entry, ms: Date.now() - startedAt }, "Tool call");
         return result;
@@ -556,6 +567,9 @@ function explain(error: unknown): string {
   }
   if (error.code === "access_revoked") {
     return `${error.message} Stop, and don't open another browser for this unless the user asks you to. If the user says that it is on again, go on with the same browser_key.`;
+  }
+  if (error.code === "shutting_down" || error.code === "browser_reconnecting") {
+    return `${error.message} Open browsers stay open, and their browser_key stays the same. Keep the same after value.`;
   }
   if (error.code === "session_ended") {
     return `${error.message} It can't be used any more. Call open_browser to start a new one. Sign-ins from the old one are gone.`;

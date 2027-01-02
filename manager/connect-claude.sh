@@ -50,5 +50,5 @@ cat <<EOF
 
   관리 페이지 (이 컴퓨터에서만): http://localhost:$(sed -n 's/^PORT=//p' .env | grep . || echo 3000)
   인터넷 주소 닫기:              docker compose stop tunnel
-  모두 끄기:                     docker compose --profile tunnel down
+  모두 끄기:                     ./stop.sh
 EOF

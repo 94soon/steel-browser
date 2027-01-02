@@ -448,6 +448,13 @@ describe("tools", () => {
     ]);
     expect(text).toContain("pdf_page 5");
     expect(text).toContain("[Page 4]\nTotal");
+
+    // A browser from before an update answers that it doesn't know the command.
+    browser.answer = { error: { code: "invalid_request", message: "No matching discriminator" } };
+    browser.status = 400;
+    const outdated = await tool("read_page", args);
+    expect(outdated.isError).toBe(true);
+    expect(outdated.text).toContain("Call open_browser");
   });
 
   it("waits for steps that take long", async () => {

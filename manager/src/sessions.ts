@@ -31,7 +31,6 @@ const ENDED_SESSIONS_KEPT = 50;
 interface Connection {
   endpoints?: BrowserEndpoints;
   details?: WorkerSession;
-  chromeId?: string;
   failedChecks: number;
   timer?: NodeJS.Timeout;
   /** Set while the browser is being removed. */
@@ -59,6 +58,13 @@ export type SessionManagerConfig = Pick<
 
 const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
+export const shuttingDown = () =>
+  new ApiError(
+    503,
+    "shutting_down",
+    "The server is restarting. Send the same request again in about 10 seconds.",
+  );
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function withApiToken(endpoints: BrowserEndpoints, token: string): BrowserEndpoints {
@@ -71,13 +77,20 @@ export class SessionManager {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private closing = false;
+  /** Tells the dashboard that another manager process took over. */
+  readonly startedAt = new Date().toISOString();
 
   constructor(
     private readonly runner: BrowserRunner,
     private readonly config: SessionManagerConfig,
     private readonly log: FastifyBaseLogger,
     private readonly store: SessionStore = new MemorySessionStore(),
-  ) {}
+  ) {
+    // Sessions of an earlier manager process. The sweep connects to their browsers.
+    for (const session of store.list()) {
+      if (!session.stopped) this.connections.set(session.id, { failedChecks: 0 });
+    }
+  }
 
   get idleTimeoutMs(): number {
     return this.config.IDLE_TIMEOUT_MS;
@@ -89,6 +102,11 @@ export class SessionManager {
 
   /** Picks up the browsers that an earlier manager process left running, then keeps watch. */
   async start(): Promise<void> {
+    // The answer with the browser's key or ID never arrived, so nobody can use these.
+    for (const session of this.store.list().filter(({ status }) => status === "idle")) {
+      session.error = "The server restarted while the browser was starting";
+      await this.end(session, { status: "failed", reason: "start_failed" });
+    }
     await this.sweep();
     const loop = () => {
       this.sweepTimer = setTimeout(async () => {
@@ -99,15 +117,41 @@ export class SessionManager {
     loop();
   }
 
-  /** Ends every session. A manager that is killed instead leaves them for the next one. */
+  /** True when this process is about to stop and takes no more work. */
+  get isClosing(): boolean {
+    return this.closing;
+  }
+
+  /** Starts no more browsers. Those that are open keep working. */
+  refuseNew(): void {
+    this.closing = true;
+  }
+
+  /** Ends every session. */
   async close(): Promise<void> {
+    await this.stopWatching();
+    await this.endAll(this.store.list());
+  }
+
+  /** Leaves the open browsers to the next manager process. */
+  async handOver(): Promise<void> {
+    await this.stopWatching();
+    for (const { timer } of this.connections.values()) clearTimeout(timer);
+    // Whoever asked for these gets no answer any more.
+    await this.endAll(this.store.list().filter(({ status }) => status === "idle"));
+  }
+
+  private async stopWatching(): Promise<void> {
     this.closing = true;
     clearTimeout(this.sweepTimer);
     await this.sweeping?.catch(() => {});
+  }
+
+  private async endAll(sessions: SessionRecord[]): Promise<void> {
     await Promise.all(
-      this.store
-        .list()
-        .map((session) => this.end(session, { status: "released", reason: "manager_shutdown" })),
+      sessions.map((session) =>
+        this.end(session, { status: "released", reason: "manager_shutdown" }),
+      ),
     );
   }
 
@@ -141,9 +185,7 @@ export class SessionManager {
       const max = this.config.MAX_SESSION_TIMEOUT_MS;
       throw new ApiError(400, "invalid_request", `timeout: The longest allowed is ${max} ms.`);
     }
-    if (this.closing) {
-      throw new ApiError(503, "shutting_down", "The manager is shutting down.");
-    }
+    if (this.closing) throw shuttingDown();
     const id = sessionId?.toLowerCase() ?? randomUUID();
     if (this.store.get(id)) {
       throw new ApiError(409, "session_exists", "A session with this ID already exists.");
@@ -275,7 +317,14 @@ export class SessionManager {
   /** The browser behind a session, for a caller who may use it. */
   liveEndpoints(session: SessionRecord): BrowserEndpoints {
     const endpoints = this.connections.get(session.id)?.endpoints;
-    if (session.status === "live" && endpoints) return endpoints;
+    if (session.status === "live") {
+      if (endpoints) return endpoints;
+      throw new ApiError(
+        503,
+        "browser_reconnecting",
+        "The server has just restarted and is connecting to this browser again. Send the same request again in about 10 seconds.",
+      );
+    }
     throw session.status === "idle"
       ? new ApiError(409, "session_starting", "The session is still starting.")
       : new ApiError(410, "session_ended", `The session has ended (${session.endReason}).`);
@@ -353,6 +402,7 @@ export class SessionManager {
         createdAt: String(session.createdAt),
         expiresAt: String(session.expiresAt),
       },
+      maxLifetimeMs: this.config.MAX_SESSION_TIMEOUT_MS,
     });
     const endpoints = withApiToken(started, apiToken);
     connection.endpoints = endpoints;
@@ -361,7 +411,7 @@ export class SessionManager {
       ...options,
       sessionId: session.id,
     });
-    connection.chromeId = await chromeId(endpoints);
+    session.chromeId = await chromeId(endpoints);
     this.assertStarting(session);
     session.status = "live";
     this.touch(session, session.openedBy);
@@ -456,6 +506,12 @@ export class SessionManager {
     );
     await Promise.all([
       ...live.map((session) => this.check(session, instances.get(session.id))),
+      // Ended, but the manager stopped before it had noted that the browser is gone.
+      ...this.store
+        .list()
+        .filter(({ id, endedAt, stopped }) => endedAt && !stopped && !instances.has(id))
+        .filter(({ id }) => !this.connections.get(id)?.stopping)
+        .map((session) => this.stopBrowser(session)),
       ...[...instances.values()].map((instance) => this.reconcile(instance)),
     ]);
   }
@@ -478,9 +534,10 @@ export class SessionManager {
     const connection = this.connections.get(session.id);
     if (!connection) return;
     try {
+      if (!connection.endpoints) return await this.resume(session, connection, instance);
       const current = await chromeId(instance.endpoints);
       connection.failedChecks = 0;
-      if (current !== connection.chromeId) {
+      if (current !== session.chromeId) {
         return this.fail(session, "browser_exited", "Chrome was closed or crashed");
       }
     } catch (error) {
@@ -514,6 +571,46 @@ export class SessionManager {
     }
   }
 
+  /** Connects to a browser that an earlier manager process started. */
+  private async reconnect({ sessionId, metadata, endpoints }: BrowserInstance) {
+    await this.runner.connect(sessionId);
+    const connected = withApiToken(endpoints!, metadata.apiToken ?? "");
+    const details = await currentWorkerSession(connected);
+    return {
+      endpoints: connected,
+      details,
+      chromeId: await chromeId(connected),
+      isLive: details.id === sessionId && details.status === "live",
+    };
+  }
+
+  /** Goes on with a session from the store. Throws when its browser doesn't answer yet. */
+  private async resume(
+    session: SessionRecord,
+    connection: Connection,
+    instance: BrowserInstance,
+  ): Promise<void> {
+    const { ownerId, linkToken } = instance.metadata;
+    if (ownerId !== session.ownerId || linkToken !== session.linkToken) {
+      return this.fail(session, "browser_exited", "The browser belongs to another session");
+    }
+    const { endpoints, details, chromeId: current, isLive } = await this.reconnect(instance);
+    if (session.endedAt) return;
+    if (!isLive || current !== session.chromeId) {
+      return this.fail(session, "browser_exited", "Chrome was closed or crashed");
+    }
+    if (instance.revoked && !session.controlRevokedAt) {
+      session.controlRevokedAt = Date.now();
+      this.store.save(session);
+    }
+    connection.endpoints = endpoints;
+    connection.details = details;
+    connection.failedChecks = 0;
+    this.scheduleTimeout(session, connection);
+    this.log.info({ sessionId: session.id }, "Went on with a running session");
+  }
+
+  /** Makes a session for a browser that the store doesn't know, from what its runner knows. */
   private async adopt(instance: BrowserInstance): Promise<boolean> {
     const { sessionId, metadata } = instance;
     const { ownerId, linkToken, controlKeyHash, apiToken } = metadata;
@@ -521,10 +618,9 @@ export class SessionManager {
     const expiresAt = Number(metadata.expiresAt);
     if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
     if (!(expiresAt > Date.now())) return false;
-    const endpoints = withApiToken(instance.endpoints, apiToken);
     try {
-      const details = await currentWorkerSession(endpoints);
-      if (details.id !== sessionId || details.status !== "live") return false;
+      const { endpoints, details, chromeId, isLive } = await this.reconnect(instance);
+      if (!isLive) return false;
       const openedBy: Actor = JSON.parse(metadata.openedBy ?? '{"via":"api"}');
       const session: SessionRecord = {
         id: sessionId,
@@ -539,14 +635,10 @@ export class SessionManager {
         // When it was really used last is not known any more.
         lastUsedAt: Date.now(),
         lastUsedBy: openedBy,
+        chromeId,
         stopped: false,
       };
-      const connection: Connection = {
-        endpoints,
-        details,
-        chromeId: await chromeId(endpoints),
-        failedChecks: 0,
-      };
+      const connection: Connection = { endpoints, details, failedChecks: 0 };
       this.connections.set(sessionId, connection);
       this.store.save(session);
       this.scheduleTimeout(session, connection);

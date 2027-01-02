@@ -29,7 +29,8 @@ const envSchema = z.object({
   IDLE_TIMEOUT_MS: positiveInt(15 * 60_000),
   INSTANCE_NAME: z
     .string()
-    .regex(/^[a-z0-9][a-z0-9-]{0,30}$/, "Use lowercase letters, digits and dashes.")
+    // Longer names don't fit in a host name together with the session's ID.
+    .regex(/^[a-z0-9][a-z0-9-]{0,11}$/, "Use at most 12 lowercase letters, digits and dashes.")
     .default("default"),
   BROWSER_IMAGE: z.string().default("steel-session-browser:local"),
   BROWSER_MEMORY_MB: positiveInt(2048),
@@ -39,6 +40,9 @@ const envSchema = z.object({
   ALLOW_PRIVATE_NETWORKS: z.stringbool().default(false),
   FIREWALL_IMAGE: z.string().default("steel-session-manager:local"),
   DOCKER_SOCKET: z.string().default("/var/run/docker.sock"),
+  // Where the list of sessions is kept, so that the next manager can go on with them. Without it,
+  // a new manager still finds running browsers, but not when they were last used.
+  STATE_DIR: z.string().optional(),
   // Set when the manager itself runs in a container. It then joins each session's network
   // instead of publishing the session's ports on the host.
   MANAGER_IN_DOCKER: z.stringbool().default(false),
