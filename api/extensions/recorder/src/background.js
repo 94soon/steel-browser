@@ -23,7 +23,7 @@ async function send(body) {
       continue;
     }
     apiUrl = url;
-    if (response.ok) return;
+    if (response.ok) return (await response.json().catch(() => undefined)) ?? {};
     const error = new Error(`Saving events failed with status ${response.status}`);
     error.rejected = response.status < 500 && response.status !== 408 && response.status !== 429;
     throw error;
@@ -37,7 +37,11 @@ async function drain() {
   while (queue.length > 0) {
     const batch = queue.shift();
     try {
-      await send(batch.body);
+      const { startOver } = await send(batch.body);
+      if (startOver) {
+        // A person used the browser, and changes alone can't be replayed after that gap.
+        chrome.tabs.sendMessage(batch.tabId, { type: "START_OVER" }).catch(() => {});
+      }
     } catch (error) {
       batch.attempts += 1;
       if (!error.rejected && batch.attempts < MAX_ATTEMPTS) {
@@ -57,6 +61,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (queue.length >= MAX_QUEUED_BATCHES) queue.shift();
   queue.push({
     body: JSON.stringify({ events: message.events, tabId: sender.tab?.id }),
+    tabId: sender.tab?.id,
     attempts: 0,
   });
   void drain();

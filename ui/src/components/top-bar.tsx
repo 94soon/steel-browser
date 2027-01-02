@@ -121,7 +121,7 @@ export function TopBar({
   onStarted: (session: Session) => void;
   onReleased: () => void;
 }) {
-  const live = session && sessionPhase(session) === "live";
+  const live = session && sessionPhase(session) === "live" && !session.pausedAt;
   const toggle = (value: Side) => onSideChange(side === value ? "none" : value);
 
   return (

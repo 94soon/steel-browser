@@ -78,6 +78,9 @@ const logsRoutes: FastifyPluginAsync = async (fastify) => {
       },
     },
     async (request: FastifyRequest<{ Querystring: RecentErrorsInput }>, reply) => {
+      if (fastify.cdpService.humanControl?.isPerson) {
+        return reply.code(423).send({ message: "A person is using this browser now." });
+      }
       const errors = fastify.cdpService.getInstrumentationLogger().errors;
       const browser = fastify.cdpService.getBrowserInstance();
       // Without the browser's cookies, their values could not be hidden.

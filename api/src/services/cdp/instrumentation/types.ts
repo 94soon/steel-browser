@@ -138,7 +138,6 @@ export interface BrowserInteractionEvent extends BaseBrowserEvent {
     };
     value?: {
       inputType?: string;
-      valueLength?: number;
       text?: string;
       redacted?: boolean;
       checked?: boolean;
@@ -191,7 +190,14 @@ export interface ExtensionEvent extends BaseBrowserEvent {
   executionContextId?: number;
 }
 
+/** A person took the browser over or gave it back. What they did in between is not logged. */
+export interface ControlEvent extends BaseBrowserEvent {
+  type: BrowserEventType.Control;
+  control: { holder: "person" | "ai" | "anyone" };
+}
+
 export type BrowserEventUnion =
+  | ControlEvent
   | RequestEvent
   | ResponseEvent
   | ResponseBodyEvent

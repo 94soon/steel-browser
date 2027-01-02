@@ -8,6 +8,8 @@ export type EndReason =
   | "timeout"
   | "idle"
   | "chrome_update"
+  | "paused"
+  | "made_room"
   | "manager_shutdown"
   | "start_failed"
   | "browser_exited"
@@ -27,6 +29,8 @@ export interface SessionRecord {
   controlKeyHash?: string;
   /** When a person took that key's access away. */
   controlRevokedAt?: number;
+  /** Since when a person uses the browser and the AI waits. The browser itself also knows it. */
+  personSince?: number;
   /** "idle" while the browser starts, as in the steel-browser API. */
   status: "idle" | "live" | "released" | "failed";
   createdAt: number;
@@ -38,6 +42,10 @@ export interface SessionRecord {
   keepUntil?: number;
   /** A person chose to close it then, because it has another Chrome than new browsers get. */
   switchAt?: number;
+  /** Since when everything in the browser stands still. */
+  pausedAt?: number;
+  /** "idle" when nobody used it. One that a person paused goes on only when a person says so. */
+  pausedBy?: "person" | "idle";
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;
@@ -90,14 +98,23 @@ export class MemorySessionStore implements SessionStore {
 /**
  * Keeps the records on disk too, so that the next manager process can go on with them. Only one
  * process may use the file at a time, because the records are read once, at the start.
+ *
+ * Memory is what counts while the process runs. When the disk is full, open browsers must go on and
+ * close in time, so a failed write is only reported, and tried again with the next one.
  */
 export class SqliteSessionStore extends MemorySessionStore {
   private readonly db: DatabaseSync;
+  /** IDs of the records that are newer than the ones on disk. */
+  private readonly unwritten = new Set<string>();
 
   /** Other tables of the manager can go in this file too. */
   readonly path: string;
 
-  constructor(dir: string, name: string) {
+  constructor(
+    dir: string,
+    name: string,
+    private readonly onError: (error: unknown) => void = () => {},
+  ) {
     super();
     mkdirSync(dir, { recursive: true });
     // The records hold the tokens of the session links.
@@ -117,14 +134,29 @@ export class SqliteSessionStore extends MemorySessionStore {
 
   override save(record: SessionRecord): void {
     super.save(record);
-    this.db
-      .prepare("INSERT OR REPLACE INTO sessions (id, record) VALUES (?, ?)")
-      .run(record.id, JSON.stringify(record));
+    this.write(record.id);
   }
 
   override delete(id: string): void {
     super.delete(id);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    this.write(id);
+  }
+
+  private write(changedId: string): void {
+    this.unwritten.add(changedId);
+    try {
+      for (const id of this.unwritten) {
+        const record = this.get(id);
+        if (record) {
+          this.db
+            .prepare("INSERT OR REPLACE INTO sessions (id, record) VALUES (?, ?)")
+            .run(id, JSON.stringify(record));
+        } else this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+        this.unwritten.delete(id);
+      }
+    } catch (error) {
+      this.onError(error);
+    }
   }
 
   close(): void {

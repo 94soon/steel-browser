@@ -15,7 +15,11 @@ const KEY = "alice-key-0123456789";
 const MINUTE = 60_000;
 const log = pino({ level: "silent" });
 // Idle after 15 minutes, closed after 30, and never open for longer than 100.
-const config = loadConfig({ API_KEY: KEY, MAX_SESSION_TIMEOUT_MS: String(100 * MINUTE) });
+const config = loadConfig({
+  API_KEY: KEY,
+  PAUSE_TIMEOUT_MS: "0",
+  MAX_SESSION_TIMEOUT_MS: String(100 * MINUTE),
+});
 
 let runner: FakeRunner;
 let store: MemorySessionStore;
