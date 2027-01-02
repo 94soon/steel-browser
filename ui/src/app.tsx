@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { hasApiKey, setApiKey, type Session } from "./api";
+import { Paused } from "./components/control-bar";
 import { Details } from "./components/details";
 import { Notice } from "./components/notice";
 import { Rail, RailStub, type ApiStatus } from "./components/rail";
@@ -55,6 +56,16 @@ function SessionView({
         </div>
       );
     case "live":
+      if (session.pausedAt) {
+        return (
+          <div className="ended">
+            <Paused session={session} onChanged={onChanged} />
+            <div className="ended-details">
+              <Details session={session} onChanged={onChanged} />
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="workspace">
           <SidePanel
@@ -64,7 +75,12 @@ function SessionView({
             onErrorsChange={onErrorsChange}
             onChanged={onChanged}
           />
-          <Stage session={session} serverStartedAt={serverStartedAt} replayOpen={replayOpen} />
+          <Stage
+            session={session}
+            serverStartedAt={serverStartedAt}
+            replayOpen={replayOpen}
+            onChanged={onChanged}
+          />
         </div>
       );
   }
@@ -89,7 +105,7 @@ export function App() {
 
   const pages = useOpenPages(
     list?.sessions
-      .filter((session) => sessionPhase(session) === "live")
+      .filter((session) => sessionPhase(session) === "live" && !session.pausedAt)
       .map((session) => session.id) ?? [],
   );
 
@@ -114,7 +130,7 @@ export function App() {
     : "connecting";
 
   const railOpen = narrow ? listOpen : rail === "open";
-  const live = selected && sessionPhase(selected) === "live";
+  const live = selected && sessionPhase(selected) === "live" && !selected.pausedAt;
   const page = selected && pages[selected.id];
 
   const show = (id: string) => {

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { apiUrl, sessionPath, type Session } from "../api";
 import { useColorScheme } from "../hooks";
+import { ControlBar } from "./control-bar";
 import { Notice } from "./notice";
 
 const Replay = lazy(() => import("./replay").then((module) => ({ default: module.Replay })));
@@ -107,15 +108,18 @@ export function Stage({
   session,
   serverStartedAt,
   replayOpen,
+  onChanged,
 }: {
   session: Session;
   serverStartedAt: string | undefined;
   replayOpen: boolean;
+  onChanged: () => void;
 }) {
   const { width, height } = session.dimensions ?? { width: 1920, height: 1080 };
 
   return (
     <section className="stage" aria-label={replayOpen ? "Replay" : "Live view"}>
+      <ControlBar session={session} onChanged={onChanged} />
       {replayOpen ? (
         <Suspense
           fallback={

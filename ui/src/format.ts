@@ -1,4 +1,4 @@
-import { ApiError, type Actor, type Session } from "./api";
+import { ApiError, type Actor, type Session, type Warning } from "./api";
 
 export type Tone = "neutral" | "red" | "yellow" | "blue";
 
@@ -26,6 +26,7 @@ export type BrowserEvent = {
     target?: { accessibleName?: string; text?: string; tagName?: string };
     navigation?: { url?: string };
   };
+  control?: { holder?: string };
   cdp?: { name?: string; command?: string; duration?: number };
   message?: string;
   logLevel?: string;
@@ -104,6 +105,15 @@ function summarize(event: BrowserEvent): EventSummary {
         ),
       };
     }
+    case "Control":
+      return {
+        kind: "interaction",
+        tone: "blue",
+        message:
+          event.control?.holder === "person"
+            ? "A person took control. What they do is not logged."
+            : "The person handed the browser back.",
+      };
     case "CDPEvent":
       return { kind: "cdp", tone: "neutral", message: event.cdp?.name ?? "" };
     case "CDPCommand":
@@ -155,7 +165,7 @@ export function sessionPhase(session: Session): SessionPhase {
   if (session.status === "released" || session.status === "failed") return "ended";
   // The session manager has no links for a browser that is still starting. A single
   // steel-browser calls its unused browser "idle", and that one can be shown.
-  return session.debugUrl ? "live" : "starting";
+  return session.debugUrl || session.pausedAt ? "live" : "starting";
 }
 
 /** Rounds down, so that it never promises more time than there is. */
@@ -163,7 +173,37 @@ export function formatRemaining(session: Session): string {
   const { remaining, closesBecause } = session;
   if (remaining === undefined) return "Running";
   const time = formatMinutesLeft(remaining);
+  if (closesBecause === "paused") return `Paused · ${time}`;
   return closesBecause === "chrome_update" ? `Chrome update · ${time}` : time;
+}
+
+const needs: Record<NonNullable<Session["needsPerson"]>, string> = {
+  sign_in: "This page asks for a sign-in.",
+  bot_check: "This page checks for bots.",
+  code: "This page asks for a code.",
+  qr: "This page shows a QR code to scan with your phone.",
+  phone_approval: "This page waits for your approval on your phone.",
+};
+
+/** What a person has to do on the page, in one sentence. */
+export function needsPerson({ needsPerson }: Session): string | undefined {
+  return needsPerson && `${needs[needsPerson]} It's your turn.`;
+}
+
+export function formatPause({ pausedBy }: Session): string {
+  return pausedBy === "person"
+    ? "A person paused this browser. The AI can't go on until you resume it."
+    : "Nobody used this browser for a while. It goes on when the AI needs it, or when you resume it.";
+}
+
+const warnings: Record<Warning["reason"], string> = {
+  malicious: "Blocked a dangerous site",
+  private_network: "Blocked a try to reach your private network",
+};
+
+export function describeWarning({ reason, site, count, at }: Warning): string {
+  const times = count > 1 ? `, ${count} times` : "";
+  return `${warnings[reason]}: ${site}${times} (${formatTime(at).slice(0, 5)})`;
 }
 
 function formatMinutesLeft(remaining: number): string {
@@ -179,6 +219,8 @@ const endReasons: Record<string, string> = {
   timeout: "Timed out",
   idle: "Closed after no use",
   chrome_update: "Closed for another Chrome",
+  paused: "Closed after a long pause",
+  made_room: "Closed to make room for a new one",
   manager_shutdown: "Server shut down",
   start_failed: "Failed to start",
   browser_exited: "Browser closed or crashed",
