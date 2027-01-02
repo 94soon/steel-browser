@@ -13,7 +13,8 @@ export type EndReason =
   | "manager_shutdown"
   | "start_failed"
   | "browser_exited"
-  | "unresponsive";
+  | "unresponsive"
+  | "disk_limit";
 
 /** What is known about a session. Only plain values, so that any store can hold it. */
 export interface SessionRecord {

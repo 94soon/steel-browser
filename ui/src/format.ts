@@ -225,6 +225,7 @@ const endReasons: Record<string, string> = {
   start_failed: "Failed to start",
   browser_exited: "Browser closed or crashed",
   unresponsive: "Browser stopped responding",
+  disk_limit: "Used too much disk space",
 };
 
 export function formatEndReason(session: Session): string {

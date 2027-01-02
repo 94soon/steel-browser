@@ -73,6 +73,11 @@ export interface BrowserRunner {
   list(): Promise<BrowserInstance[]>;
 }
 
+export interface DiskSource {
+  /** Bytes that each running browser has written, by session ID. */
+  diskUse(): Promise<Map<string, number>>;
+}
+
 /** Knows which Chrome new browsers get, and whether there is a newer one. */
 export interface ChromeSource {
   /** Changes when new browsers start from something else than before. */

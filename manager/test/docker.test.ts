@@ -166,6 +166,13 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     );
     expect(open.stdout).toContain("ok");
 
+    // Far from the limit in normal use. What the browser writes counts.
+    const usedMb = async () => (await runner.diskUse()).get(first.id)! / 1024 / 1024;
+    const before = await usedMb();
+    expect(before).toBeLessThan(1024);
+    docker("exec", container(first), "dd", "if=/dev/zero", "of=/tmp/large", "bs=1M", "count=100");
+    expect((await usedMb()) - before).toBeGreaterThan(90);
+
     docker("exec", container(first), "pkill", "-9", "-f", "chromium");
     await expect
       .poll(async () => (await call("GET", `/v1/sessions/${first.id}`)).endReason, {

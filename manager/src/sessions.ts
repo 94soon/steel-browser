@@ -841,6 +841,12 @@ export class SessionManager {
     return this.end(session, { status: "released", reason: "released", by });
   }
 
+  async closeForDisk(id: string, maxMb: number): Promise<void> {
+    const session = this.store.get(id);
+    if (session?.status !== "live") return;
+    await this.fail(session, "disk_limit", `The browser wrote more than ${maxMb} MB to the disk`);
+  }
+
   async releaseAll(principal: Principal, by: Actor): Promise<SessionRecord[]> {
     const active = this.list(principal).filter((session) => !session.endedAt);
     await Promise.all(active.map((session) => this.release(session, by)));

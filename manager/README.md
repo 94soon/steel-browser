@@ -197,6 +197,7 @@ PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습�
 | `SESSION_TIMEOUT_MS`     | 1800000 (30분)          | 요청에 `timeout`이 없을 때의 자동 종료 시간                                                                                |
 | `IDLE_TIMEOUT_MS`        | 900000 (15분)           | 아무도 쓰지 않을 때 일시정지하기까지의 시간                                                                                |
 | `PAUSE_TIMEOUT_MS`       | 3600000 (1시간)         | 일시정지한 뒤 닫기까지의 시간. 0이면 쓰지 않는 브라우저를 일시정지하지 않고 바로 닫음. 사람이 누른 일시정지는 그때도 1시간 |
+| `BROWSER_DISK_MB`        | 5120 (5GB)              | 브라우저 하나가 디스크에 쓸 수 있는 양(MB). 넘으면 그 브라우저만 닫음                                                      |
 | `CHAT_TYPING`            | false                   | 대화 속 화면에서 글자를 입력할 수 있는지                                                                                   |
 | `BROWSER_DNS`            | `1.1.1.2,1.0.0.2`       | 세션 브라우저가 쓰는 DNS 서버. `system`이면 이 컴퓨터의 설정. `ALLOW_PRIVATE_NETWORKS=true`면 기본값이 `system`            |
 | `CHROME_SANDBOX`         | true                    | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔                                |

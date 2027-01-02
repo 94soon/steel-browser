@@ -6,6 +6,7 @@ import type {
   BrowserRunner,
   BrowserSpec,
   ChromeSource,
+  DiskSource,
 } from "./runner.js";
 
 const API_PORT = 3000;
@@ -89,7 +90,7 @@ export function splitOutput(stream: Buffer): BrowserOutput {
 }
 
 /** One container and one private network per session, so sessions can't reach each other. */
-export class DockerRunner implements BrowserRunner, ChromeSource {
+export class DockerRunner implements BrowserRunner, ChromeSource, DiskSource {
   constructor(private readonly options: DockerRunnerOptions) {}
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
@@ -280,6 +281,19 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
         ...(await this.inspect(sessionId)),
         revoked: revoked.has(sessionId),
       })),
+    );
+  }
+
+  async diskUse(): Promise<Map<string, number>> {
+    const filters = encodeURIComponent(
+      JSON.stringify({ label: [`${LABEL}=${this.options.instanceName}`] }),
+    );
+    const containers = await this.request<{ Labels: Record<string, string>; SizeRw?: number }[]>(
+      "GET",
+      `/containers/json?size=1&filters=${filters}`,
+    );
+    return new Map(
+      containers.map(({ Labels, SizeRw = 0 }) => [Labels[SESSION_LABEL] ?? "", SizeRw]),
     );
   }
 
