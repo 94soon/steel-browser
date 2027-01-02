@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Endpoint } from "../runners/runner.js";
 import { ApiError } from "../errors.js";
+import type { NeedsPerson, SiteWarning } from "../worker.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 /** steel-browser stops an execution after 60 seconds, plus the time it waits in the queue. */
@@ -52,6 +53,10 @@ export interface Execution {
   page: { tab: string; url: string; title: string } | null;
   dialog?: { id: string; type: string; message: string };
   held?: unknown[];
+  /** What the page needs from the person. */
+  needsPerson?: NeedsPerson;
+  /** Sites that could not be reached because something keeps the browser from them. */
+  blockedSites?: { site: string; reason: SiteWarning["reason"] }[];
   next?: string;
   epochChanged?: boolean;
   replayed: boolean;
@@ -132,6 +137,25 @@ const HINTS: Record<string, string> = {
   hidden_from_ai:
     "The user typed something here that stays hidden from you. Use read_page, or ask the user to look.",
   tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
+};
+
+/** For the AI. Each goes on with what it should do. */
+const NEEDS: Record<NeedsPerson, string> = {
+  sign_in: "This page asks for a sign-in. If the task needs it, it is the user's turn.",
+  bot_check: "A bot check is in the way. Don't try to solve it. It is the user's turn.",
+  code: "This page asks for a code that only the user has. It is the user's turn.",
+  qr: "This page shows a QR code that the user has to scan with their phone. It is hidden in your screenshots. It is the user's turn.",
+  phone_approval:
+    "This page waits until the user approves it on their phone. It is the user's turn.",
+};
+const USERS_TURN =
+  'Tell the user what it is about, and that they can press "Take control" in the live view here or in the dashboard, do it there and press "Hand back to AI". Then end your turn. Don\'t ask for passwords or codes in the chat.';
+
+const BLOCKED: Record<SiteWarning["reason"], string> = {
+  malicious:
+    "was blocked because it is known to be dangerous. Don't try to open it another way, and tell the user.",
+  private_network:
+    "was blocked because it is in the user's private network, which browsers can't reach here. Tell the user if the task needs it.",
 };
 
 /**
@@ -225,6 +249,15 @@ export function describeExecution(execution: Execution, offset = 0): string {
     content.push(`Open ${dialog.type} dialog ${dialog.id}: ${dialog.message}`);
     if (!facts.includes(HINTS.dialog_pending!)) facts.push(HINTS.dialog_pending!);
   }
+
+  // A page can choose the names of the sites that it tries to reach.
+  for (const reason of ["malicious", "private_network"] as const) {
+    const sites = (execution.blockedSites ?? []).filter((blocked) => blocked.reason === reason);
+    if (sites.length === 0) continue;
+    facts.push(`A site that this page or step tried to reach ${BLOCKED[reason]}`);
+    content.push(`Blocked: ${sites.map(({ site }) => site).join(", ")}`);
+  }
+  if (execution.needsPerson) facts.push(`${NEEDS[execution.needsPerson]} ${USERS_TURN}`);
 
   if (stopped) facts.unshift(`Stopped early. ${reason(stopped)}`);
   if (execution.state === "running") facts.unshift("The steps are still running.");

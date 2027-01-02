@@ -42,6 +42,8 @@ export interface DockerRunnerOptions {
   sandboxProfile?: string;
   /** An image with iptables, used to block private networks. Leave out to allow them. */
   firewallImage?: string;
+  /** Left out, the browsers ask the same DNS servers as this computer. */
+  dns?: string[];
   /** The manager's own container, when it runs in one. */
   selfContainer?: string;
 }
@@ -105,6 +107,7 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
         NetworkMode: name,
         Memory: this.options.memoryMb * 1024 * 1024,
         PidsLimit: 2048,
+        ...(this.options.dns && { Dns: this.options.dns }),
         SecurityOpt: [
           "no-new-privileges",
           ...(this.options.sandboxProfile ? [`seccomp=${this.options.sandboxProfile}`] : []),

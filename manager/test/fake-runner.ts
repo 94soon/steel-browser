@@ -18,6 +18,8 @@ export interface FakeBrowser {
   /** Who uses it, and "unknown" in a browser from before people could take control. */
   holder: "anyone" | "ai" | "person" | "unknown";
   downloading: boolean;
+  needs?: string;
+  warnings: object[];
   /** Everything that is asked of it now waits forever, so a test that does it fails. */
   paused: boolean;
   /** What a person did in it. */
@@ -156,7 +158,13 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
       const sent = body && JSON.parse(body);
       if (url === "/v1/control") {
         browser.holder = sent.holder ?? browser.holder;
-        return reply({ holder: browser.holder, working: false, downloading: browser.downloading });
+        return reply({
+          holder: browser.holder,
+          working: false,
+          downloading: browser.downloading,
+          needs: browser.needs,
+          warnings: browser.warnings,
+        });
       }
       if (url.startsWith("/v1/control/focus")) return reply(browser.focus);
       browser.input.push(sent);
@@ -199,6 +207,7 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
     chrome: 1,
     holder: "anyone",
     downloading: false,
+    warnings: [],
     paused: false,
     input: [],
     focus: {},

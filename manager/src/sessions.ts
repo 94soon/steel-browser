@@ -22,6 +22,8 @@ import {
   notePause,
   setHolder,
   type ControlState,
+  type NeedsPerson,
+  type SiteWarning,
   type WorkerSession,
 } from "./worker.js";
 
@@ -80,6 +82,7 @@ export type SessionManagerConfig = Pick<
   | "MAX_SESSION_TIMEOUT_MS"
   | "IDLE_TIMEOUT_MS"
   | "PAUSE_TIMEOUT_MS"
+  | "ALLOW_PRIVATE_NETWORKS"
 >;
 
 const newConnection = (): Connection => ({
@@ -449,6 +452,16 @@ export class SessionManager {
     });
   }
 
+  /** With the firewall off, a site in the private network that fails is only down. */
+  readonly isBlocked = ({ reason }: Pick<SiteWarning, "reason">): boolean =>
+    reason !== "private_network" || !this.config.ALLOW_PRIVATE_NETWORKS;
+
+  /** What the AI's last look at the page showed. The next sweep asks the browser itself. */
+  noteNeeds(session: SessionRecord, needs: NeedsPerson | undefined): void {
+    const control = this.connections.get(session.id)?.control;
+    if (control) control.needs = needs;
+  }
+
   /** How long the browser was paused, if the AI doesn't know it yet. */
   tellPause(session: SessionRecord): number | undefined {
     const connection = this.connections.get(session.id);
@@ -741,6 +754,7 @@ export class SessionManager {
           : session.personSince
           ? ("person" as const)
           : ("ai" as const),
+      needs: control?.needs ?? undefined,
       paused: session.pausedBy,
     };
   }
@@ -807,7 +821,11 @@ export class SessionManager {
           this.closesAt(session) < this.maxExpiresAt(session),
       }),
       chromeVersion: session.chromeVersion,
-      control: session.status === "live" ? this.controlOf(session).holder : undefined,
+      ...(session.status === "live" && {
+        control: this.controlOf(session).holder,
+        needsPerson: this.controlOf(session).needs,
+      }),
+      warnings: (this.connections.get(session.id)?.control?.warnings ?? []).filter(this.isBlocked),
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
       openedBy: session.openedBy,
       lastUsedAt: new Date(session.lastUsedAt).toISOString(),
@@ -1008,6 +1026,11 @@ export class SessionManager {
       connection.failedChecks = 0;
       if (current !== session.chromeId) {
         return this.fail(session, "browser_exited", "Chrome was closed or crashed");
+      }
+      if (connection.control) {
+        // Only for the dashboard, so the browser isn't given up when this fails.
+        const control = await controlState(connection.endpoints).catch(() => undefined);
+        if (control) connection.control = control;
       }
     } catch (error) {
       connection.failedChecks += 1;

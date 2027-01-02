@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { Actor, Principal } from "../auth.js";
 import { ApiError } from "../errors.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
+import type { SessionRecord } from "../session-store.js";
 import { shuttingDown, type SessionManager } from "../sessions.js";
 import {
   describeExecution,
@@ -546,17 +547,23 @@ export class BrowserTools {
   }
 
   private run(principal: Principal, key: string, request: CommandRequest) {
-    return this.use(principal, key, async (endpoints, sessionId) => {
-      const execution = await runCommands(endpoints.api, sessionId, request).catch(
+    const { sessions } = this.options;
+    return this.use(principal, key, async (endpoints, session) => {
+      const execution = await runCommands(endpoints.api, session.id, request).catch(
         async (error) => {
           if (!(error instanceof ApiError) || error.code !== "read_first") throw error;
           // The AI would only have to ask for it, so it gets the page right away.
-          const page = await runCommands(endpoints.api, sessionId, {
+          const page = await runCommands(endpoints.api, session.id, {
             commands: [{ command: "snapshot" }],
           });
           throw new ApiError(409, "read_first", `${error.message}\n${describeExecution(page)}`);
         },
       );
+      execution.blockedSites = execution.blockedSites?.filter(sessions.isBlocked);
+      // Without a look at the page, nothing is known about it.
+      if (execution.observe || request.commands.some(({ command }) => command === "snapshot")) {
+        sessions.noteNeeds(session, execution.needsPerson);
+      }
       if (execution.page) this.views.aiUsed(endpoints, execution.page.url);
       return execution;
     });
@@ -566,7 +573,7 @@ export class BrowserTools {
   private async use<Result>(
     principal: Principal,
     key: string,
-    call: (endpoints: BrowserEndpoints, sessionId: string) => Promise<Result>,
+    call: (endpoints: BrowserEndpoints, session: SessionRecord) => Promise<Result>,
   ): Promise<Result> {
     const { sessions } = this.options;
     const session = sessions.forAi(principal, key);
@@ -574,7 +581,7 @@ export class BrowserTools {
     // It may have been taken over or closed while it woke up.
     sessions.forAi(principal, key);
     const { endpoints, done } = sessions.beginWork(session, actor(principal));
-    const result = await call(endpoints, session.id).finally(done);
+    const result = await call(endpoints, session).finally(done);
     // Steps can take minutes, and the access may have been turned off or taken over since.
     sessions.forAi(principal, key);
     sessions.touch(session, actor(principal));

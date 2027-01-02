@@ -118,11 +118,25 @@ export async function chromeProcess({ cdp }: BrowserEndpoints): Promise<ChromePr
 /** "anyone" when neither was ever said, as in a browser that a person opened. */
 export type Holder = "anyone" | "ai" | "person";
 
+export type NeedsPerson = "bot_check" | "qr" | "phone_approval" | "code" | "sign_in";
+
+/** A site that the browser could not reach because something keeps it from it. */
+export interface SiteWarning {
+  at: string;
+  count: number;
+  site: string;
+  reason: "malicious" | "private_network";
+}
+
 export interface ControlState {
   holder: Holder;
   /** A step of the AI, or a download, that has not finished. */
   working: boolean;
   downloading: boolean;
+  /** What the page needs from a person, as far as the AI's last look showed. */
+  needs?: NeedsPerson | null;
+  /** The newest first. */
+  warnings?: SiteWarning[];
 }
 
 /** Where what a person types would go. */

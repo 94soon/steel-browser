@@ -1,6 +1,9 @@
 import { hostname } from "node:os";
 import { z } from "zod";
 
+/** Cloudflare's servers for families, in the variant that only leaves out malware. */
+const SAFE_DNS = "1.1.1.2,1.0.0.2";
+
 const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 
 const envSchema = z.object({
@@ -46,6 +49,12 @@ const envSchema = z.object({
   CHROME_SANDBOX: z.stringbool().default(true),
   // Lets browsers open addresses on the home or office network.
   ALLOW_PRIVATE_NETWORKS: z.stringbool().default(false),
+  // The DNS servers of the browsers, separated by commas. Left out, they are Cloudflare's, which
+  // don't answer for dangerous sites. "system" means those of this computer.
+  BROWSER_DNS: z
+    .string()
+    .regex(/^(system|[\d.:a-f]+(\s*,\s*[\d.:a-f]+)*)$/i, "Use IP addresses, or the word system.")
+    .optional(),
   FIREWALL_IMAGE: z.string().default("steel-session-manager:local"),
   DOCKER_SOCKET: z.string().default("/var/run/docker.sock"),
   // Where the list of sessions is kept, so that the next manager can go on with them. Without it,
@@ -58,6 +67,16 @@ const envSchema = z.object({
 });
 
 export type Config = Omit<z.infer<typeof envSchema>, "PUBLIC_URL"> & { PUBLIC_URL: string };
+
+/** Undefined for the DNS servers of this computer. */
+export function dnsServers(
+  config: Pick<Config, "BROWSER_DNS" | "ALLOW_PRIVATE_NETWORKS">,
+): string[] | undefined {
+  // Whoever opens the home network probably also uses names that only its router knows.
+  const fallback = config.ALLOW_PRIVATE_NETWORKS ? "system" : SAFE_DNS;
+  const servers = config.BROWSER_DNS ?? fallback;
+  return servers === "system" ? undefined : servers.split(",").map((server) => server.trim());
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   // Compose passes unset variables as empty strings.
