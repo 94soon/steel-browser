@@ -419,3 +419,10 @@ export async function navigationDone(ctx: Context, tab: Tab) {
     watch.stop();
   }
 }
+
+/** For what could show the AI something a person typed, in a way that can't be hidden. */
+export function refuseAfterPerson(ctx: Context, why: string) {
+  if (ctx.host.control?.values.any) {
+    throw new CommandError("hidden_from_ai", `A person typed something in this browser. ${why}`);
+  }
+}

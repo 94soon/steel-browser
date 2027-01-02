@@ -11,6 +11,7 @@ import {
   crashedTab,
   ending,
   openDialogOn,
+  refuseAfterPerson,
   scopeFor,
   tabFor,
   touch,
@@ -27,6 +28,7 @@ export async function evaluate(
   ctx: Context,
   command: Extract<Command, { command: "eval" }>,
 ): Promise<CommandResult> {
+  refuseAfterPerson(ctx, "Scripts could read it, so they no longer run in this browser.");
   const { expression, bodyError } = runnable(command.script);
   const tab = tabFor(ctx, command.tab);
   const session = await tab.session();

@@ -23,6 +23,7 @@ export enum BrowserEventType {
   CDPCommandResult = "CDPCommandResult",
   CDPEvent = "CDPEvent",
   ResponseBody = "ResponseBody",
+  Control = "Control",
 }
 
 export enum EmitEvent {

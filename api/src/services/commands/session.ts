@@ -1,4 +1,5 @@
 import type { Browser, CDPSession } from "puppeteer-core";
+import type { HumanControl } from "../human-control/human-control.js";
 import type { Command, CommandRequest } from "./commands.js";
 import type { Dialog } from "./dialogs.js";
 import { Downloads } from "./downloads.js";
@@ -13,6 +14,8 @@ export interface EngineHost extends BrowserHost {
   downloadEvents(): CDPSession | null;
   released(id: string): boolean;
   quickActionsDone(): Promise<void>;
+  /** Who uses the browser. Without it, only the callers of this API do. */
+  control?: HumanControl;
 }
 
 export interface EngineLimits extends RecordLimits {

@@ -55,6 +55,7 @@ export async function attachBrowserInteractionEvents(
     const payload = toRecord(parsed);
     if (payload?.source === TYPED_TEXT_SOURCE && typeof payload.text === "string") {
       logger.errors?.addTyped(payload.text, payload.sensitive === true);
+      if (logger.control?.isPerson) logger.control.values.addChange(payload.text);
       return;
     }
     if (payload?.source !== BROWSER_INTERACTION_SOURCE) return;

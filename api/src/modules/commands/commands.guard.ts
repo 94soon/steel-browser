@@ -21,6 +21,10 @@ export function heldByCommands(
   request: { body?: { proxyUrl?: string | null } },
   reply: FastifyReply,
 ): boolean {
+  if (server.cdpService?.humanControl?.isPerson) {
+    reply.code(423).send({ message: "A person is using this browser now." });
+    return true;
+  }
   const engine = server.commandEngine;
   if (!engine || request.body?.proxyUrl) {
     return false;

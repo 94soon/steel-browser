@@ -173,6 +173,11 @@ async function routes(server: FastifyInstance) {
       },
     },
     async (request: FastifyRequest<{ Body: RecordedEvents }>, reply: FastifyReply) => {
+      // What a person does is not recorded. The extension starts over with a full picture of the
+      // page when its next events are kept again.
+      if (server.cdpService.humanControl?.isPerson) {
+        return reply.send({ status: "ok", kept: false });
+      }
       server.cdpService.getInstrumentationLogger().record({
         type: BrowserEventType.Recording,
         timestamp: new Date().toISOString(),

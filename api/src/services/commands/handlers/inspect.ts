@@ -16,6 +16,7 @@ import {
   VALUE,
   VISIBLE,
 } from "../reads.js";
+import { withCover } from "../../human-control/fields.js";
 import { parseRef } from "../refs.js";
 import { secretsIn } from "../snapshot.js";
 import { hideSecrets, htmlForms, SECRET_VALUES } from "../secrets.js";
@@ -28,6 +29,7 @@ import {
   element,
   ending,
   halted,
+  refuseAfterPerson,
   scopeFor,
   sleep,
   tabFor,
@@ -513,22 +515,40 @@ export async function screenshot(
       beyond = true;
     }
   }
-  const { data } = await (
-    await tab.session()
-  ).send("Page.captureScreenshot", {
-    format,
-    ...(format !== "png" && command.quality !== undefined ? { quality: command.quality } : {}),
-    ...(clip ? { clip } : {}),
-    captureBeyondViewport: beyond,
-    fromSurface: true,
-  });
+  const session = await tab.session();
+  const capture = () =>
+    session.send("Page.captureScreenshot", {
+      format,
+      ...(format !== "png" && command.quality !== undefined ? { quality: command.quality } : {}),
+      ...(clip ? { clip } : {}),
+      captureBeyondViewport: beyond,
+      fromSurface: true,
+    });
+  const { data } = await covered(ctx, tab, capture);
   return { ok: true, effect: moved ? "applied" : "none", format, data };
+}
+
+/** Takes the picture without what a person typed and without sign-in QR codes. */
+async function covered<T>(ctx: Context, tab: Tab, capture: () => Promise<T>): Promise<T> {
+  const { control } = ctx.host;
+  if (!control || control.holder === "anyone") return capture();
+  const picture = () => withCover(tab, control.values, capture);
+  // A frame that goes away in between makes the first try fail.
+  return picture()
+    .catch(picture)
+    .catch(() => {
+      throw new CommandError(
+        "hidden_from_ai",
+        "The page can't be shown now, because it isn't certain that everything a person typed is hidden. Read the page instead.",
+      );
+    });
 }
 
 export async function pdf(
   ctx: Context,
   command: Extract<Command, { command: "pdf" }>,
 ): Promise<CommandResult> {
+  refuseAfterPerson(ctx, "It could be in the PDF. Read the page instead.");
   const tab = tabFor(ctx, command.tab);
   const session = await tab.session();
   try {

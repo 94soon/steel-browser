@@ -27,6 +27,7 @@ import {
   type LegacyControl,
   type LegacyRequest,
 } from "./legacy.js";
+import { hideIn } from "../human-control/person-values.js";
 import { isFinal, type ErrorInfo, type Execution, type ExecutionState } from "./records.js";
 import { combine, errorInfo, within } from "./results.js";
 import {
@@ -50,6 +51,19 @@ const BLOCKED = Symbol("blocked");
 const RECOVERS = new Set(["navigate", "reload"]);
 
 const MAX_IDEMPOTENCY_KEY = 255;
+
+/** After a person used the browser, one of these has to come before the next change. */
+const SHOWS_PAGE = new Set(["snapshot", "navigate", "screenshot"]);
+
+const READ_FIRST = {
+  person: "A person used the browser, so the page may be another one now. Read it first.",
+  paused: "The browser was paused, so the page may have changed. Read it first.",
+};
+
+function changesBeforeReading(commands: Command[]): boolean {
+  const first = commands.findIndex((command) => SHOWS_PAGE.has(command.command));
+  return commands.slice(0, first < 0 ? undefined : first).some(isMutating);
+}
 
 export interface EngineOptions {
   limits?: Partial<EngineLimits>;
@@ -169,11 +183,62 @@ export class CommandEngine {
   }
 
   async handle(request: EngineRequest): Promise<EngineResponse> {
-    try {
-      return await this.dispatch(request);
-    } catch (error) {
-      return internal(error, request.idempotencyKey !== undefined || carriesAfter(request.body));
+    return this.forAi(() =>
+      this.dispatch(request).catch((error) =>
+        internal(error, request.idempotencyKey !== undefined || carriesAfter(request.body)),
+      ),
+    );
+  }
+
+  /**
+   * Nothing gets out while a person uses the browser, also not what started before. Afterwards,
+   * what they typed is hidden in every answer.
+   */
+  private async forAi(run: () => Promise<EngineResponse>): Promise<EngineResponse> {
+    const { control } = this.host;
+    if (control?.isPerson) return inUse();
+    const response = await run();
+    if (!control) return response;
+    if (control.isPerson) return inUse();
+    return { ...response, body: hideIn(response.body, (text) => control.values.hide(text)) };
+  }
+
+  /** Stops what runs and what waits, between two inputs. Resolves when it has stopped. */
+  async stopWork(graceMs: number): Promise<void> {
+    const active = this.active;
+    if (!active) return;
+    const error = { code: "person_in_control", message: "A person took over the browser." };
+    for (const job of active.queue.splice(0)) {
+      this.finish(active, job.execution, "cancelled", error);
     }
+    const job = active.running;
+    if (!job) return;
+    job.cancelled = true;
+    const inflight = job.inflight;
+    await within(
+      Promise.resolve(inflight).catch(() => undefined),
+      graceMs,
+    );
+    // It can send no more input from here on, even if it goes on waiting for the page.
+    this.interrupted(job, error);
+    this.finish(active, job.execution, "cancelled", error);
+    await within(
+      Promise.resolve(this.activeTab(job)?.release()).catch(() => undefined),
+      graceMs,
+    );
+  }
+
+  private activeTab(job: Job): Tab | undefined {
+    return job.tab ? this.active?.tabs.get(job.tab) : undefined;
+  }
+
+  tabs(): Tab[] {
+    return this.active?.tabs.list() ?? [];
+  }
+
+  /** True while a file arrives. Pausing then would break it off. */
+  downloading(): boolean {
+    return this.active?.downloads.running() ?? false;
   }
 
   executionStatus(sessionId: string, id: string): Promise<EngineResponse> {
@@ -185,6 +250,13 @@ export class CommandEngine {
   }
 
   private async control(
+    sessionId: string,
+    run: (active: ActiveSession, deadline: number) => Promise<EngineResponse>,
+  ): Promise<EngineResponse> {
+    return this.forAi(() => this.runControl(sessionId, run));
+  }
+
+  private async runControl(
     sessionId: string,
     run: (active: ActiveSession, deadline: number) => Promise<EngineResponse>,
   ): Promise<EngineResponse> {
@@ -307,6 +379,10 @@ export class CommandEngine {
         `Operation ${body.after} is unknown or expired. If you sent these commands before, check the page first, because they may have run. Then send again with the next value from this response.`,
         { next: records.issue() },
       );
+    }
+    const unread = this.host.control?.unread;
+    if (unread && changesBeforeReading(body.commands)) {
+      return failure("read_first", READ_FIRST[unread], { next: records.issue() });
     }
     if (active.queue.length >= this.limits.maxQueued) {
       return failure("queue_full", "Too many executions are waiting in this session.", {}, 1);
@@ -538,6 +614,9 @@ export class CommandEngine {
       execution.effect = combine(execution.results);
       if (!result.ok) {
         break;
+      }
+      if (SHOWS_PAGE.has(command.command)) {
+        this.host.control?.pageRead();
       }
     }
     if (job.observe) {
@@ -895,6 +974,13 @@ function failure(
     headers: retryAfter ? { "retry-after": String(retryAfter) } : {},
     body: { ...fields, error: { code, message } },
   };
+}
+
+function inUse(): EngineResponse {
+  return failure(
+    "person_in_control",
+    "A person is using this browser now. Nothing can be read or done until they hand it back.",
+  );
 }
 
 function expired(): EngineResponse {
