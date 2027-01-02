@@ -98,14 +98,23 @@ export class MemorySessionStore implements SessionStore {
 /**
  * Keeps the records on disk too, so that the next manager process can go on with them. Only one
  * process may use the file at a time, because the records are read once, at the start.
+ *
+ * Memory is what counts while the process runs. When the disk is full, open browsers must go on and
+ * close in time, so a failed write is only reported, and tried again with the next one.
  */
 export class SqliteSessionStore extends MemorySessionStore {
   private readonly db: DatabaseSync;
+  /** IDs of the records that are newer than the ones on disk. */
+  private readonly unwritten = new Set<string>();
 
   /** Other tables of the manager can go in this file too. */
   readonly path: string;
 
-  constructor(dir: string, name: string) {
+  constructor(
+    dir: string,
+    name: string,
+    private readonly onError: (error: unknown) => void = () => {},
+  ) {
     super();
     mkdirSync(dir, { recursive: true });
     // The records hold the tokens of the session links.
@@ -125,14 +134,29 @@ export class SqliteSessionStore extends MemorySessionStore {
 
   override save(record: SessionRecord): void {
     super.save(record);
-    this.db
-      .prepare("INSERT OR REPLACE INTO sessions (id, record) VALUES (?, ?)")
-      .run(record.id, JSON.stringify(record));
+    this.write(record.id);
   }
 
   override delete(id: string): void {
     super.delete(id);
-    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    this.write(id);
+  }
+
+  private write(changedId: string): void {
+    this.unwritten.add(changedId);
+    try {
+      for (const id of this.unwritten) {
+        const record = this.get(id);
+        if (record) {
+          this.db
+            .prepare("INSERT OR REPLACE INTO sessions (id, record) VALUES (?, ?)")
+            .run(id, JSON.stringify(record));
+        } else this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+        this.unwritten.delete(id);
+      }
+    } catch (error) {
+      this.onError(error);
+    }
   }
 
   close(): void {

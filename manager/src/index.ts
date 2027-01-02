@@ -41,7 +41,9 @@ process.on("uncaughtExceptionMonitor", (error) => log.fatal({ err: error }, "Cra
 
 const runner = await dockerRunner(config);
 const store = config.STATE_DIR
-  ? new SqliteSessionStore(config.STATE_DIR, config.INSTANCE_NAME)
+  ? new SqliteSessionStore(config.STATE_DIR, config.INSTANCE_NAME, (error) =>
+      log.error({ err: error }, "Could not write the sessions to disk"),
+    )
   : undefined;
 const usedTokens = new SqliteUsedTokens(store?.path);
 const sessions = new SessionManager(runner, config, log, store);
