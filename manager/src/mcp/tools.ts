@@ -10,6 +10,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { Actor, Principal } from "../auth.js";
 import { ApiError } from "../errors.js";
+import { REQUEST_ID_HEADER } from "../request-log.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
 import { shuttingDown, type SessionManager } from "../sessions.js";
@@ -143,10 +144,18 @@ function toCommand({ do: name, ...fields }: Step): Record<string, unknown> {
 
 const answer = (text: string): CallToolResult => ({ content: [{ type: "text", text }] });
 
-const report = (execution: Execution, offset?: number): CallToolResult => ({
-  ...answer(describeExecution(execution, offset)),
-  ...(execution.results.some(({ ok }) => !ok) && { isError: true }),
-});
+/** The code of the step that failed, for the log. */
+const failedSteps = new WeakMap<CallToolResult, string>();
+
+function report(execution: Execution, offset?: number): CallToolResult {
+  const result = answer(describeExecution(execution, offset));
+  const failed = execution.results.find(({ ok }) => !ok);
+  if (failed) {
+    result.isError = true;
+    failedSteps.set(result, failed.error?.code ?? "unknown");
+  }
+  return result;
+}
 
 export interface BrowserToolsOptions {
   sessions: SessionManager;
@@ -191,7 +200,7 @@ export class BrowserTools {
   }
 
   /** One server per request. Nothing is kept in it. */
-  createServer(principal: Principal): McpServer {
+  createServer(principal: Principal, requestId: string): McpServer {
     const { sessions, allowScripts, dashboardUrl } = this.options;
     const server = new McpServer(
       { name: "steel-manager", title: "Remote browser", version: "0.1.0" },
@@ -200,9 +209,10 @@ export class BrowserTools {
     const guard = <Args extends object>(
       name: string,
       run: (args: Args) => Promise<CallToolResult>,
-    ) => this.guard(principal, name, run);
+    ) => this.guard(principal, requestId, name, run);
     const by = actor(principal);
-    const run = (key: string, request: CommandRequest) => this.run(principal, key, request);
+    const run = (key: string, request: CommandRequest) =>
+      this.run(principal, requestId, key, request);
     const snapshot = { mode: "snapshot" };
     const showsView = { ui: { resourceUri: VIEW_URI } };
 
@@ -518,9 +528,10 @@ export class BrowserTools {
     return server;
   }
 
-  private run(principal: Principal, key: string, request: CommandRequest) {
+  private run(principal: Principal, requestId: string, key: string, request: CommandRequest) {
     return this.use(principal, key, async (endpoints, sessionId) => {
-      const execution = await runCommands(endpoints.api, sessionId, request);
+      const headers = { ...endpoints.api.headers, [REQUEST_ID_HEADER]: requestId };
+      const execution = await runCommands({ ...endpoints.api, headers }, sessionId, request);
       if (execution.page) this.lastUrl.set(endpoints, execution.page.url);
       return execution;
     });
@@ -587,6 +598,7 @@ export class BrowserTools {
   /** Records each call, and turns errors into something the AI can act on. */
   private guard<Args extends object>(
     principal: Principal,
+    requestId: string,
     tool: string,
     run: (args: Args) => Promise<CallToolResult>,
   ) {
@@ -596,6 +608,7 @@ export class BrowserTools {
       const { browser_key: key } = args as { browser_key?: string };
       // The key, what was typed and which page was open stay out of the log.
       const entry = {
+        reqId: requestId,
         tool,
         ownerId: principal.ownerId,
         app: principal.app,
@@ -605,12 +618,18 @@ export class BrowserTools {
         if (sessions.isClosing) throw shuttingDown();
         const result = await run(args);
         if (key) result.content.push(...this.endsSoon(principal, key));
-        log.info({ ...entry, ms: Date.now() - startedAt }, "Tool call");
+        const ms = Date.now() - startedAt;
+        if (result.isError) {
+          log.info({ ...entry, ms, code: failedSteps.get(result) }, "Tool call with a failed step");
+        } else log.info({ ...entry, ms }, "Tool call");
         return result;
       } catch (error) {
         const code = error instanceof ApiError ? error.code : "internal_error";
-        log.warn({ ...entry, ms: Date.now() - startedAt, code }, "Tool call failed");
-        if (!(error instanceof ApiError)) log.error({ err: error }, "Unexpected tool error");
+        const reason = error instanceof ApiError ? error.reason : undefined;
+        log.warn({ ...entry, ms: Date.now() - startedAt, code, reason }, "Tool call failed");
+        if (!(error instanceof ApiError)) {
+          log.error({ ...entry, err: error }, "Unexpected tool error");
+        }
         return { ...answer(explain(error)), isError: true };
       }
     };

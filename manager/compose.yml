@@ -20,6 +20,9 @@ services:
       dockerfile: manager/Dockerfile
     image: steel-session-manager:local
     init: true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
     # Also starts it again when the computer or Docker restarts.
     restart: unless-stopped
     # Time to finish what an AI is doing. Open browsers stay open for the next container.
