@@ -72,9 +72,10 @@ export class PdfViewer {
     private readonly events: { unlocked(password: string): void; closed(): void },
   ) {
     this.invented = !/^https?:/.test(pdf.url);
-    this.base = pdf.address
-      ? new URL("/", pdf.address).href
-      : `https://pdf-${randomBytes(8).toString("hex")}.invalid/`;
+    this.base =
+      this.invented && pdf.address
+        ? new URL("/", pdf.address).href
+        : `https://pdf-${randomBytes(8).toString("hex")}.invalid/`;
     this.address = this.invented
       ? pdf.address ?? `${this.base}${encodeURIComponent(pdf.name)}`
       : pdf.url.replace(/#.*/s, "");

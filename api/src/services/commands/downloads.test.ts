@@ -219,6 +219,8 @@ describe("downloads", () => {
     expect(await page!.evaluate(`fetch("/").then(() => "reached", () => "blocked")`)).toBe(
       "blocked",
     );
+    // Going back to it must not keep the tab from the site's other pages.
+    expect((await run(open("/")))[0]).toMatchObject({ ok: true, url: `${base}/` });
   });
 
   test("a PDF that the site wants saved leaves the page as it is", async () => {

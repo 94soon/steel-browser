@@ -187,7 +187,7 @@ async function embedded(ctx: Context, tab: Tab): Promise<Download | undefined> {
     return undefined;
   }
   const earlier = tab.savedPdfs.get(url);
-  if (earlier && !earlier.replaced) {
+  if (earlier && !earlier.replaced && earlier.state !== "canceled") {
     return earlier;
   }
   const mark = ctx.active.downloads.mark();
