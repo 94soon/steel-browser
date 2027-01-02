@@ -300,7 +300,9 @@ describe("commands body parsing", () => {
   });
 
   test("answers an engine that throws in the commands error shape", async () => {
-    const app = Fastify();
+    let logged = "";
+    const stream = { write: (line: string) => void (logged += line) };
+    const app = Fastify({ logger: { stream } });
     app.decorate("commandEngine", {
       handle: async () => {
         throw new Error("Fixture failure");
@@ -317,6 +319,9 @@ describe("commands body parsing", () => {
     expect(response.json()).toEqual({
       error: { code: "internal_error", message: "Fixture failure" },
     });
+    // The message can quote the page, so the log only says where it happened.
+    expect(logged).toContain("Commands request failed");
+    expect(logged).not.toContain("Fixture failure");
     await app.close();
   });
 });

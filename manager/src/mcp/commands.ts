@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Endpoint } from "../runners/runner.js";
 import { ApiError } from "../errors.js";
+import { causeOf } from "../request-log.js";
+import { request as callWorker } from "../worker.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 /** steel-browser stops an execution after 60 seconds, plus the time it waits in the queue. */
@@ -91,17 +93,14 @@ async function call(
   let response: Response;
   let body: any;
   try {
-    response = await fetch(`http://${api.host}:${api.port}${path}`, {
-      ...init,
-      headers: { ...api.headers, ...init?.headers },
-      signal: AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(leave ? [leave] : [])]),
-    });
+    response = await callWorker(api, path, REQUEST_TIMEOUT_MS, { ...init, signal: leave });
     body = await response.json();
-  } catch {
+  } catch (error) {
     throw new ApiError(
       502,
       "browser_unreachable",
       "The browser did not answer. The steps may have run, so look at the page before you repeat them.",
+      causeOf(error),
     );
   }
   if (response.ok) return body as Execution;
@@ -135,7 +134,8 @@ export async function runCommands(
     }
     return execution;
   } catch (error) {
-    throw leave?.aborted ? stillRunning(request) : error;
+    const gaveUp = leave?.aborted && (error as ApiError).code === "browser_unreachable";
+    throw gaveUp ? stillRunning(request) : error;
   }
 }
 
