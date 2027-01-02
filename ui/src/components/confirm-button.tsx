@@ -1,12 +1,13 @@
 import { useId, useRef, useState } from "react";
 import { formatError } from "../format";
 
-/** A button for something that can't be undone, which asks first. */
+/** A button that asks first. Red by default, for something that closes or takes away. */
 export function ConfirmButton({
   label,
   pendingLabel,
   description,
   className,
+  variant = "danger",
   buttonLabel = label,
   onConfirm,
   onDone,
@@ -15,6 +16,7 @@ export function ConfirmButton({
   pendingLabel: string;
   description: string;
   className: string;
+  variant?: "danger" | "primary";
   /** What the button itself says, when that is shorter than the dialog's title. */
   buttonLabel?: string;
   onConfirm: () => Promise<unknown>;
@@ -44,7 +46,7 @@ export function ConfirmButton({
       <button
         type="button"
         className={className}
-        data-variant="danger"
+        data-variant={variant}
         aria-haspopup="dialog"
         aria-label={label}
         onClick={() => dialog.current?.showModal()}
@@ -84,7 +86,7 @@ export function ConfirmButton({
           <button
             type="button"
             className="button"
-            data-variant="danger"
+            data-variant={variant}
             disabled={pending}
             onClick={() => void confirm()}
           >

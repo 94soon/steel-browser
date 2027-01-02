@@ -149,6 +149,11 @@ export async function buildApp({
         await sessions.revokeControl(session);
         return { success: true, ...sessions.describe(session) };
       });
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/restore", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.restoreControl(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
       bodyless.post("/v1/sessions/release", async (request) => {
         const released = await sessions.releaseAll(request.principal, actor(request.principal));
         return {

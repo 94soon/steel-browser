@@ -530,7 +530,7 @@ function explain(error: unknown): string {
     return "No browser has this browser_key. Use the one that open_browser returned in this conversation, or call open_browser to start a new browser.";
   }
   if (error.code === "access_revoked") {
-    return `${error.message} Stop, and don't open another browser for this unless the user asks you to.`;
+    return `${error.message} Stop, and don't open another browser for this unless the user asks you to. If the user says that it is on again, go on with the same browser_key.`;
   }
   if (error.code === "session_ended") {
     return `${error.message} It can't be used any more. Call open_browser to start a new one. Sign-ins from the old one are gone.`;
