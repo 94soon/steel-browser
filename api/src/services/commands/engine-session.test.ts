@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
-import puppeteer, { type Page } from "puppeteer-core";
+import puppeteer, { type CDPSession, type Page } from "puppeteer-core";
 import { CdpCDPSession } from "puppeteer-core/internal/cdp/CDPSession.js";
 import { describe, expect, test, vi } from "vitest";
 import { CommandEngine } from "./engine.js";
@@ -26,6 +26,7 @@ import {
   refused,
   engineDialogs,
   closeDialog,
+  crash,
   open,
   snapshot,
   click,
@@ -592,10 +593,9 @@ describeWithChrome("command engine: session", () => {
       const inner = page
         .frames()
         .find((frame) => frame.url().includes("/deep-inner")) as unknown as {
-        client: { send(method: string): Promise<unknown> };
+        client: CDPSession;
       };
-      void inner.client.send("Page.crash").catch(() => undefined);
-      await sleep(1000);
+      await crash(inner.client);
       try {
         const clicked = await run({ command: "click", target: ref }, {}, quick);
         expect(clicked.execution.state, JSON.stringify(clicked)).toBe("failed");
@@ -612,8 +612,7 @@ describeWithChrome("command engine: session", () => {
       await fresh.goto(`${base}/counter`);
       const tab = await tabWith("/counter", quick);
       const cdp = await fresh.createCDPSession();
-      void cdp.send("Page.crash").catch(() => undefined);
-      await sleep(1000);
+      await crash(cdp);
       try {
         const back = await run({ command: "navigate", tab, url: `${base}/basic` }, {}, quick);
         expect(back.execution.state, JSON.stringify(back)).toBe("completed");
@@ -666,8 +665,7 @@ describeWithChrome("command engine: session", () => {
     test("fails fast on a tab whose renderer crashed and recovers with navigate", async () => {
       await open("/basic");
       const cdp = await page.createCDPSession();
-      void cdp.send("Page.crash").catch(() => undefined);
-      await sleep(500);
+      await crash(cdp);
       const started = Date.now();
       const snap = await run({ command: "snapshot" });
       expect(snap.results[0]).toMatchObject({ ok: false, error: { code: "tab_crashed" } });
@@ -706,8 +704,7 @@ describeWithChrome("command engine: session", () => {
             (params as { type?: string } | undefined)?.type === phase
           ) {
             armed = false;
-            void cdp.send("Page.crash").catch(() => undefined);
-            await sleep(500);
+            await crash(cdp);
           }
           return (original as (...args: unknown[]) => Promise<unknown>).call(
             this,

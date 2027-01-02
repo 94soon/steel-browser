@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import puppeteer, { type Browser, type CDPSession, type Page } from "puppeteer-core";
 import { CdpCDPSession } from "puppeteer-core/internal/cdp/CDPSession.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
@@ -297,6 +297,15 @@ export async function finished(id: string, target = engine): Promise<Envelope> {
 export async function press(label: string, extra: Record<string, unknown> = {}, target = engine) {
   const text = (await run({ command: "snapshot" }, {}, target)).results[0].snapshot as string;
   return run({ command: "click", target: refOf(text, `button "${label}"`) }, extra, target);
+}
+
+/** Crashes what the client shows, and waits until Chrome has told everyone, the engine too. */
+export async function crash(client: Pick<CDPSession, "send" | "once">): Promise<void> {
+  const crashed = new Promise((resolve) => client.once("Inspector.targetCrashed", resolve));
+  void client.send("Page.crash").catch(() => undefined);
+  await crashed;
+  // The engine has its own connection to the page. Its news comes before this answer.
+  await browser.version();
 }
 
 export async function tabWith(fragment: string, target = engine): Promise<string> {
