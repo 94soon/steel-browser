@@ -29,4 +29,5 @@ COPY manager/seccomp ./seccomp
 EXPOSE 3000 3001
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s \
   CMD ["node", "-e", "fetch('http://localhost:3000/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-CMD ["node", "build/index.js"]
+# The warning is about node:sqlite, which Node.js 22 still calls experimental.
+CMD ["node", "--disable-warning=ExperimentalWarning", "build/index.js"]

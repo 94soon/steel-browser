@@ -25,6 +25,7 @@ const ROOM_FOR_RAIL = "(min-width: 1100px)";
 function SessionView({
   session,
   page,
+  serverStartedAt,
   side,
   replayOpen,
   onErrorsChange,
@@ -32,6 +33,7 @@ function SessionView({
 }: {
   session: Session;
   page: OpenPage | undefined;
+  serverStartedAt: string | undefined;
   side: Side;
   replayOpen: boolean;
   onErrorsChange: (hasErrors: boolean) => void;
@@ -62,7 +64,7 @@ function SessionView({
             onErrorsChange={onErrorsChange}
             onChanged={onChanged}
           />
-          <Stage session={session} replayOpen={replayOpen} />
+          <Stage session={session} serverStartedAt={serverStartedAt} replayOpen={replayOpen} />
         </div>
       );
   }
@@ -168,6 +170,7 @@ export function App() {
               key={selected.id}
               session={selected}
               page={page}
+              serverStartedAt={list?.serverStartedAt}
               side={side}
               replayOpen={replayOpen}
               onErrorsChange={setHasErrors}

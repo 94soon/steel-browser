@@ -67,6 +67,7 @@ class Screencast {
   constructor(
     private readonly cdp: Endpoint,
     private readonly onIdle: () => void,
+    private readonly stopped: () => boolean,
   ) {}
 
   /** Resolves with a frame other than `after`, or with undefined when the time is up. */
@@ -79,7 +80,7 @@ class Screencast {
         if (this.frame && this.target && this.frame.version !== after) {
           return { ...this.frame, url: this.target.url, title: this.target.title };
         }
-        if (Date.now() >= deadline) return undefined;
+        if (Date.now() >= deadline || this.stopped()) return undefined;
         await sleep(POLL_MS);
       }
     } finally {
@@ -150,6 +151,7 @@ class Screencast {
 
 export class LiveFrames {
   private readonly screencasts = new Map<string, Screencast>();
+  private closed = false;
 
   next(
     sessionId: string,
@@ -158,13 +160,18 @@ export class LiveFrames {
   ): Promise<Frame | undefined> {
     let screencast = this.screencasts.get(sessionId);
     if (!screencast) {
-      screencast = new Screencast(cdp, () => this.screencasts.delete(sessionId));
+      screencast = new Screencast(
+        cdp,
+        () => this.screencasts.delete(sessionId),
+        () => this.closed,
+      );
       this.screencasts.set(sessionId, screencast);
     }
     return screencast.next(options.after, options.waitMs, options.tabUrl);
   }
 
   close(): void {
+    this.closed = true;
     for (const screencast of [...this.screencasts.values()]) screencast.close();
   }
 }

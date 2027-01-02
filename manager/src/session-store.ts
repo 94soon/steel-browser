@@ -1,3 +1,6 @@
+import { chmodSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Actor } from "./auth.js";
 
 export type EndReason =
@@ -30,6 +33,8 @@ export interface SessionRecord {
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;
+  /** Which Chrome process it is. Another one means that the browser crashed. */
+  chromeId?: string;
   endedAt?: number;
   /** Missing when it ended by itself. */
   endedBy?: Actor;
@@ -70,5 +75,46 @@ export class MemorySessionStore implements SessionStore {
 
   delete(id: string): void {
     this.records.delete(id);
+  }
+}
+
+/**
+ * Keeps the records on disk too, so that the next manager process can go on with them. Only one
+ * process may use the file at a time, because the records are read once, at the start.
+ */
+export class SqliteSessionStore extends MemorySessionStore {
+  private readonly db: DatabaseSync;
+
+  constructor(dir: string, name: string) {
+    super();
+    mkdirSync(dir, { recursive: true });
+    // The records hold the tokens of the session links.
+    chmodSync(dir, 0o700);
+    this.db = new DatabaseSync(join(dir, `${name}.db`));
+    // Browsers don't outlive a power cut, so their records needn't be safe from one either.
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, record TEXT NOT NULL) STRICT;
+    `);
+    for (const { record } of this.db.prepare("SELECT record FROM sessions").all()) {
+      super.save(JSON.parse(record as string));
+    }
+  }
+
+  override save(record: SessionRecord): void {
+    super.save(record);
+    this.db
+      .prepare("INSERT OR REPLACE INTO sessions (id, record) VALUES (?, ?)")
+      .run(record.id, JSON.stringify(record));
+  }
+
+  override delete(id: string): void {
+    super.delete(id);
+    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  }
+
+  close(): void {
+    this.db.close();
   }
 }
