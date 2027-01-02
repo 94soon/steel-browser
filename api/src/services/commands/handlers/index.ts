@@ -1,4 +1,5 @@
 import type { Command } from "../commands.js";
+import { describeDownloads } from "../downloads.js";
 import { CommandError } from "../errors.js";
 import type { CommandResult } from "../records.js";
 import { failed } from "../results.js";
@@ -19,6 +20,7 @@ import {
 import { get, is, pdf, screenshot, wait } from "./inspect.js";
 import { history, navigate, reload, settle } from "./navigation.js";
 import { find, snapshot, tab } from "./pages.js";
+import { readPdf } from "./pdf.js";
 import { key, mouse, release as releaseInput } from "./raw.js";
 import { evaluate } from "./script.js";
 
@@ -55,10 +57,11 @@ const SETTLES = new Set([
 export async function execute(ctx: Context, command: Command): Promise<CommandResult> {
   const before = SETTLES.has(command.command) ? ctx.active.tabs.ids() : undefined;
   const since = Date.now();
+  const mark = ctx.active.downloads.mark();
   try {
     const result = await dispatch(ctx, command);
     return result.ok && before
-      ? await arrivals(ctx, before, await settle(ctx, result, since))
+      ? await arrivals(ctx, before, mark, await settle(ctx, result, since))
       : result;
   } catch (error) {
     return failed(error, ctx.job.touched ? "unknown" : "none");
@@ -70,13 +73,18 @@ export async function execute(ctx: Context, command: Command): Promise<CommandRe
 async function arrivals(
   ctx: Context,
   before: ReadonlySet<string>,
+  mark: number,
   result: CommandResult,
 ): Promise<CommandResult> {
   if (!result.ok) {
     return result;
   }
   const opened = await ctx.active.tabs.openedSince(before, STEP_MS, () => ending(ctx));
-  return opened.length > 0 ? { ...result, opened } : result;
+  return {
+    ...result,
+    ...(opened.length > 0 ? { opened } : {}),
+    ...describeDownloads(ctx.active.downloads.since(mark)),
+  };
 }
 
 function release(ctx: Context) {
@@ -141,6 +149,8 @@ async function dispatch(ctx: Context, command: Command): Promise<CommandResult> 
       return await screenshot(ctx, command);
     case "pdf":
       return await pdf(ctx, command);
+    case "read_pdf":
+      return await readPdf(ctx, command);
     case "find":
       return await find(ctx, command);
     case "tab":

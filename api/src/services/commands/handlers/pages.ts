@@ -95,7 +95,7 @@ export async function tab(
       touch(ctx);
       const opened = await active.tabs.create();
       useTab(ctx, opened.id);
-      let arrived: { loading?: true } = {};
+      let arrived: Partial<Awaited<ReturnType<typeof goto>>> = {};
       if (url) {
         try {
           arrived = await goto(ctx, opened, url);
@@ -113,6 +113,7 @@ export async function tab(
         effect: "applied",
         tab: opened.id,
         ...(arrived.loading ? { loading: true } : {}),
+        ...(arrived.downloads ? { downloads: arrived.downloads } : {}),
       };
     }
     case "close": {

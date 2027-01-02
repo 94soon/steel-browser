@@ -13,7 +13,13 @@ import { ApiError } from "../errors.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
 import type { SessionManager } from "../sessions.js";
-import { describeExecution, runCommands, type CommandRequest, type Execution } from "./commands.js";
+import {
+  describeExecution,
+  MAX_TEXT,
+  runCommands,
+  type CommandRequest,
+  type Execution,
+} from "./commands.js";
 import { LiveFrames } from "./live-frames.js";
 
 const VIEW_URI = "ui://steel-manager/live-view.html";
@@ -326,12 +332,23 @@ export class BrowserTools {
       {
         title: "Read the page",
         description:
-          "Returns the page as it is now. Choose controls to see its text with the refs you need to act on it, text to read an article as Markdown, or tabs to list the open tabs.",
+          "Returns the page as it is now. Choose controls to see its text with the refs you need to act on it, text to read an article as Markdown, or tabs to list the open tabs. Choose pdf to read a PDF. The browser downloads PDFs instead of showing them, so first navigate to one or click its link.",
         inputSchema: z.object({
           browser_key: browserKey,
-          as: z.enum(["controls", "text", "tabs"]).default("controls"),
+          as: z.enum(["controls", "text", "tabs", "pdf"]).default("controls"),
           target: target.optional().describe("With text: only this element."),
           offset: z.number().int().min(0).default(0).describe("Where to read on in a long page."),
+          pdf_page: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .describe("With pdf: the first page to read."),
+          file: z
+            .string()
+            .regex(/^f-\d+$/)
+            .optional()
+            .describe("With pdf: such as f-1. Leave out for the newest download."),
           tab,
         }),
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -340,15 +357,23 @@ export class BrowserTools {
         "read_page",
         async (args: {
           browser_key: string;
-          as: "controls" | "text" | "tabs";
+          as: "controls" | "text" | "tabs" | "pdf";
           target?: string;
           offset: number;
+          pdf_page?: number;
+          file?: string;
           tab?: string;
         }) => {
           const command = {
             controls: { command: "snapshot", tab: args.tab },
             text: { command: "get", what: "markdown", target: args.target, tab: args.tab },
             tabs: { command: "tab", action: "list" },
+            pdf: {
+              command: "read_pdf",
+              file: args.file,
+              page: args.pdf_page,
+              maxChars: MAX_TEXT,
+            },
           }[args.as];
           const execution = await run(args.browser_key, { commands: [command] });
           return report(execution, args.offset);

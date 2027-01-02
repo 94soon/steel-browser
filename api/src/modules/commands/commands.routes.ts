@@ -29,6 +29,7 @@ export function createCommandEngine(
       await server.sessionService.endSession();
     },
     filesRoot: () => FileService.getInstance().getBaseFilesPath(),
+    downloadEvents: () => server.cdpService.getDownloadEvents(),
     released: (id) => {
       const session = server.sessionService.activeSession;
       return session.id !== id || session.status !== "live";

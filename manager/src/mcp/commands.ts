@@ -30,6 +30,12 @@ interface CommandResult {
   loading?: boolean;
   moved?: boolean;
   navigated?: boolean;
+  downloads?: { id: string; file: string }[];
+  /** Of a PDF: how many pages it has, and which of them value holds. */
+  pages?: number;
+  firstPage?: number;
+  lastPage?: number;
+  hasText?: boolean;
 }
 
 /** An answer of steel-browser's Commands API. See docs/COMMANDS.md. */
@@ -118,6 +124,8 @@ const HINTS: Record<string, string> = {
   element_not_found: "Call read_page to see what is on the page now.",
   not_actionable: "Something else may be in the way. Call read_page or screenshot to see it.",
   dialog_pending: 'Answer the open dialog with a step such as {"do":"dialog","action":"accept"}.',
+  pdf_unreadable:
+    "No tool can read this file. Tell the user why. Never ask for the password of a PDF in the chat.",
   tab_required: "Several tabs are open. Add the tab, such as t2, to the step.",
 };
 
@@ -139,6 +147,18 @@ function tidy(snapshot: string): string {
     .join("\n");
 }
 
+/** What an AI needs to know about the pages of a PDF that it read. */
+function describePages({ pages, firstPage, lastPage, hasText }: CommandResult): string[] {
+  if (!pages || !lastPage) return [];
+  const facts = [`These are pages ${firstPage} to ${lastPage} of ${pages} of the PDF.`];
+  if (!hasText)
+    facts.push("They have no text, so they are probably scans. No tool can read those.");
+  if (lastPage < pages) {
+    facts.push(`Read on with read_page as "pdf" and pdf_page ${lastPage + 1}.`);
+  }
+  return [facts.join(" ")];
+}
+
 /** What an AI needs to know about an execution, in as few words as possible. */
 export function describeExecution(execution: Execution, offset = 0): string {
   const { results, observe, page, dialog, stopped } = execution;
@@ -156,6 +176,14 @@ export function describeExecution(execution: Execution, offset = 0): string {
       if (hint) facts.push(hint);
     }
     if (result.opened?.length) facts.push(`${step} opened tab ${result.opened.join(", ")}.`);
+    for (const { id, file } of result.downloads ?? []) {
+      facts.push(
+        `${step} downloaded a file, ${id}, and the page stayed as it was. If it is a PDF, read it with read_page as "pdf". No tool can read other files.`,
+      );
+      // The site chose the name.
+      content.push(`Name of ${id}: ${file}`);
+    }
+    facts.push(...describePages(result));
     if (result.loading) facts.push(`${step}: the page is still loading.`);
     if (result.moved === false) facts.push(`${step}: nothing scrolled.`);
     if (result.navigated === false) facts.push(`${step}: there was no page to go to.`);

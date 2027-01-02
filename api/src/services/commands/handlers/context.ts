@@ -1,5 +1,6 @@
 import type { Page } from "puppeteer-core";
 import { describeDialog, dialogHint, type Dialog } from "../dialogs.js";
+import { describeDownloads } from "../downloads.js";
 import { CommandError } from "../errors.js";
 import type { InputContext, Watch } from "../pointer.js";
 import { isFinal } from "../records.js";
@@ -28,6 +29,10 @@ import {
   type Scope,
   type Target,
 } from "../targets.js";
+
+const DOWNLOAD_START_MS = 1_000;
+
+const DOWNLOAD_POLL_MS = 25;
 
 export interface Context {
   active: ActiveSession;
@@ -266,13 +271,28 @@ export async function goto(
   ctx: Context,
   tab: Tab,
   url: string,
-): Promise<{ url: string; loading?: true }> {
+): Promise<{ url: string; loading?: true; downloads?: { id: string; file: string }[] }> {
   const page = await tab.navigable();
   touch(ctx);
-  const arrived = await arrive(ctx, tab, url, () =>
-    page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
-  );
-  return { url: page.url(), ...arrived };
+  const mark = ctx.active.downloads.mark();
+  try {
+    const arrived = await arrive(ctx, tab, url, () =>
+      page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
+    );
+    return { url: page.url(), ...arrived };
+  } catch (error) {
+    if (!(error instanceof CommandError) || error.reason !== "ERR_ABORTED") {
+      throw error;
+    }
+    // Chrome gives up on the page when the address is a file, and then says that it downloads it.
+    const started = () =>
+      ctx.active.downloads.since(mark).filter((download) => download.frameId === tab.targetId);
+    await sleep(ctx, DOWNLOAD_START_MS, () => started().length > 0, DOWNLOAD_POLL_MS);
+    if (started().length === 0) {
+      throw error;
+    }
+    return { url: page.url(), ...describeDownloads(started()) };
+  }
 }
 
 export async function capture(
@@ -358,10 +378,15 @@ export function ending(ctx: Context): boolean {
   return ctx.abandoned === true || halted(ctx.job) || ctx.host.released(ctx.active.id);
 }
 
-export async function sleep(ctx: Context, ms: number, done?: () => boolean) {
+export async function sleep(
+  ctx: Context,
+  ms: number,
+  done?: () => boolean,
+  stepMs: number = STEP_MS,
+) {
   const until = ctx.now() + ms;
   while (ctx.now() < until && !ending(ctx) && !done?.()) {
-    await new Promise((resolve) => setTimeout(resolve, Math.min(STEP_MS, until - ctx.now())));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(stepMs, until - ctx.now())));
   }
 }
 

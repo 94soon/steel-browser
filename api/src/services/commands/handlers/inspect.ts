@@ -412,7 +412,7 @@ export async function wait(
 async function waitDownload(ctx: Context, timeout: number): Promise<CommandResult> {
   const until = ctx.now() + timeout;
   for (;;) {
-    const download = [...ctx.active.downloads.values()].find((item) => !item.taken);
+    const download = ctx.active.downloads.nextUntaken();
     if (download?.state) {
       download.taken = true;
       if (download.state !== "completed") {

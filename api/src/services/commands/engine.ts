@@ -33,7 +33,6 @@ import {
   ActiveSession,
   Counters,
   DEFAULT_ENGINE_LIMITS,
-  KEPT_DOWNLOADS,
   STEP_MS,
   type EngineHost,
   type EngineLimits,
@@ -98,28 +97,6 @@ export class CommandEngine {
       {
         dialogOpened: (tab, event) => this.dialogOpened(active, tab, event),
         dialogClosed: (tab, event) => this.dialogClosed(active, tab, event),
-        downloadStarted: (_tab, event) => {
-          active.downloads.set(event.guid, {
-            file: event.suggestedFilename,
-            url: event.url,
-            startedAt: Date.now(),
-            taken: false,
-          });
-          for (const guid of active.downloads.keys()) {
-            if (active.downloads.size <= KEPT_DOWNLOADS) {
-              break;
-            }
-            active.downloads.delete(guid);
-          }
-        },
-        downloadProgress: (_tab, event) => {
-          const download = active.downloads.get(event.guid);
-          if (event.state === "inProgress" || !download || download.state) {
-            return;
-          }
-          download.state = event.state;
-          download.bytes = event.receivedBytes;
-        },
         closed: (tab) => {
           const dialog = openDialogOn(active, tab.id);
           if (dialog) {
@@ -156,6 +133,7 @@ export class CommandEngine {
     if (active) {
       active.browser = browser;
       active.tabs.attach(browser);
+      active.downloads.attach(this.host.downloadEvents());
       void this.pump(active);
     }
   }
@@ -808,6 +786,7 @@ export class CommandEngine {
 
   private end(active: ActiveSession) {
     active.ended = true;
+    active.downloads.detach();
     const error = { code: "session_ended", message: "The session ended." };
     for (const job of active.queue.splice(0)) {
       this.finish(active, job.execution, "failed", error);

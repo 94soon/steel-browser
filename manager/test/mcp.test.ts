@@ -428,6 +428,28 @@ describe("tools", () => {
     expect(browser.requests).toHaveLength(1);
   });
 
+  it("reads the PDF that the browser downloaded, from any page", async () => {
+    const { key, browser } = await openBrowser();
+    browser.answer = execution({
+      results: [
+        {
+          command: "read_pdf",
+          ok: true,
+          effect: "none",
+          value: "[Page 4]\nTotal",
+          ...{ pages: 9, firstPage: 4, lastPage: 4, hasText: true },
+        },
+      ],
+    });
+    const args = { browser_key: key, as: "pdf", file: "f-2", pdf_page: 4 };
+    const { text } = await tool("read_page", args);
+    expect(JSON.parse(browser.requests[0]!.body).commands).toEqual([
+      { command: "read_pdf", file: "f-2", page: 4, maxChars: MAX_TEXT },
+    ]);
+    expect(text).toContain("pdf_page 5");
+    expect(text).toContain("[Page 4]\nTotal");
+  });
+
   it("waits for steps that take long", async () => {
     const { key, browser } = await openBrowser();
     browser.answer = (url: string) =>
@@ -495,6 +517,25 @@ describe("describing a page", () => {
     const outside = text.slice(0, text.indexOf(`<web-page-${mark}>`));
     expect(outside).not.toMatch(/TITLE|ERROR|SNAPSHOT|DIALOG/);
     expect(text.endsWith(`</web-page-${mark}>`)).toBe(true);
+  });
+
+  it("tells how to read a downloaded PDF, and keeps its name and text inside the marks", () => {
+    const describePdf = (changes: object) =>
+      describeExecution(
+        execution({
+          results: [{ command: "navigate", ok: true, effect: "applied", ...changes }],
+        }),
+      ).split(/(?=<web-page-)/);
+    const [facts, page] = describePdf({ downloads: [{ id: "f-1", file: "NAME.pdf" }] });
+    expect(facts).toContain("f-1");
+    expect(facts).toContain('read_page as "pdf"');
+    expect(facts).not.toContain("NAME");
+    expect(page).toContain("NAME.pdf");
+
+    const scan = { value: "[Page 1]\n", pages: 1, firstPage: 1, lastPage: 1, hasText: false };
+    const [scanFacts] = describePdf(scan);
+    expect(scanFacts).toContain("scans");
+    expect(scanFacts).not.toContain("pdf_page");
   });
 
   it("drops empty containers but no text", () => {
