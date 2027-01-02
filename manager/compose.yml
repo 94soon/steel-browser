@@ -26,7 +26,8 @@ services:
     stop_grace_period: 40s
     depends_on:
       browser-image:
-        condition: service_completed_successfully
+        # Its image is built by then. Waiting until it exits would only make an update take longer.
+        condition: service_started
     ports:
       # This computer only. Use a private network such as Tailscale to reach it from elsewhere.
       - "127.0.0.1:${PORT:-3000}:3000"

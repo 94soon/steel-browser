@@ -189,6 +189,25 @@ describe("replacing the manager", () => {
     expect(runner.browsers.get(id)!.requests).toHaveLength(1);
   });
 
+  it("doesn't wait for a browser that hangs", async () => {
+    const [hangs, works] = [await open(), await open()];
+    let answer = () => {};
+    const hanging = new Promise<void>((resolve) => (answer = resolve));
+    runner.connect = async (id) => (id === hangs.id ? hanging : undefined);
+    const startedAt = Date.now();
+    await replace();
+    expect(Date.now() - startedAt).toBeLessThan(3000);
+    await tool("read_page", { browser_key: works.key });
+    expect(runner.browsers.get(works.id)!.requests).toHaveLength(1);
+    const waiting = await tool("read_page", { browser_key: hangs.key });
+    expect(textOf(waiting)).toMatch(/connecting to this browser again/);
+
+    answer();
+    await manager.sessions.sweep();
+    await tool("read_page", { browser_key: hangs.key });
+    expect(runner.browsers.get(hangs.id)!.requests).toHaveLength(1);
+  });
+
   it("gives up after a while", async () => {
     const id = await create();
     runner.connectError = new Error("the network is not ready");
@@ -299,6 +318,26 @@ describe("a manager that is about to stop", () => {
     finish();
     await draining;
     expect(textOf(await reading)).toBeTruthy();
+  });
+
+  it("leaves long steps to the next one, without running them twice", async () => {
+    const { key, id } = await open();
+    const browser = runner.browsers.get(id)!;
+    let finish = () => {};
+    browser.delay = new Promise((resolve) => (finish = resolve));
+    const steps = [{ do: "reload" }];
+    const calls = [
+      tool("act", { browser_key: key, steps, after: "op_1" }),
+      tool("act", { browser_key: key, steps }),
+      tool("read_page", { browser_key: key }),
+    ];
+    await expect.poll(() => browser.requests.length).toBe(3);
+    manager.tools.close(20);
+    const [withAfter, without, reading] = (await Promise.all(calls)).map(textOf);
+    expect(withAfter).toMatch(/exactly the same request, with the same after value/);
+    expect(without).toMatch(/don't send them again. Call read_page/);
+    expect(reading).toMatch(/Send the same request again/);
+    finish();
   });
 
   it("closes the sockets of people who watch", async () => {

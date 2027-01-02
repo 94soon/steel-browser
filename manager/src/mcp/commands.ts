@@ -63,14 +63,38 @@ export interface CommandRequest {
   observe?: Record<string, unknown>;
 }
 
-async function call(api: Endpoint, path: string, init?: RequestInit): Promise<Execution> {
+/** Commands that change nothing, so they can run again. */
+const READS = new Set(["snapshot", "get", "screenshot", "read_pdf"]);
+
+/**
+ * The browser goes on with the steps while the server is replaced. Sent again with the same after
+ * value, they don't run again, and the next server gets their result.
+ */
+function stillRunning({ commands, after }: CommandRequest): ApiError {
+  const isRead = commands.every(({ command, action }) => {
+    return READS.has(command as string) || action === "list";
+  });
+  const advice = isRead
+    ? "Send the same request again in about 10 seconds."
+    : after
+    ? "The browser may still be running these steps. Send exactly the same request, with the same after value, again in about 10 seconds. The steps don't run twice, and you get their result."
+    : "The browser may still be running these steps, so don't send them again. Call read_page in about 10 seconds. It waits until they are done and shows the page.";
+  return new ApiError(503, "steps_running", `The server is restarting. ${advice}`);
+}
+
+async function call(
+  api: Endpoint,
+  path: string,
+  init?: RequestInit,
+  leave?: AbortSignal,
+): Promise<Execution> {
   let response: Response;
   let body: any;
   try {
     response = await fetch(`http://${api.host}:${api.port}${path}`, {
       ...init,
       headers: { ...api.headers, ...init?.headers },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(leave ? [leave] : [])]),
     });
     body = await response.json();
   } catch {
@@ -89,24 +113,30 @@ async function call(api: Endpoint, path: string, init?: RequestInit): Promise<Ex
   );
 }
 
-/** Runs commands and waits until they are done. */
+/** Runs commands and waits until they are done, or until `leave` is aborted. */
 export async function runCommands(
   api: Endpoint,
   sessionId: string,
   request: CommandRequest,
+  leave?: AbortSignal,
 ): Promise<Execution> {
   const base = `/v1/sessions/${sessionId}/commands`;
-  let execution = await call(api, base, {
+  const init = {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(request),
-  });
-  const deadline = Date.now() + EXECUTION_TIMEOUT_MS;
-  while (execution.state === "running" && Date.now() < deadline) {
-    // Each of these waits up to 20 seconds on the other side.
-    execution = await call(api, `${base}/executions/${execution.id}`);
+  };
+  try {
+    let execution = await call(api, base, init, leave);
+    const deadline = Date.now() + EXECUTION_TIMEOUT_MS;
+    while (execution.state === "running" && Date.now() < deadline) {
+      // Each of these waits up to 20 seconds on the other side.
+      execution = await call(api, `${base}/executions/${execution.id}`, undefined, leave);
+    }
+    return execution;
+  } catch (error) {
+    throw leave?.aborted ? stillRunning(request) : error;
   }
-  return execution;
 }
 
 /** Cuts a text to `max` characters, at the end of a line if there is one. */

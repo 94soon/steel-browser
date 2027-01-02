@@ -29,6 +29,11 @@ const VIEWPORT = { width: 1280, height: 800 };
 /** Claude moves results of more than about 150,000 characters to a file. */
 const MAX_IMAGE = 130_000;
 const FRAME_WAIT_MS = 8000;
+/**
+ * How long a server that is being replaced waits for the steps that are running. Meanwhile it
+ * turns down everyone else, and the next server can fetch the result of longer ones.
+ */
+const MAX_STEPS_WAIT_MS = 3000;
 /** From then on, each answer says how long the browser stays open. */
 const ENDS_SOON_MS = 5 * 60_000;
 
@@ -161,6 +166,8 @@ export interface BrowserToolsOptions {
 export class BrowserTools {
   private readonly frames = new LiveFrames();
   private readonly closed = new AbortController();
+  /** Aborted when nobody waits for running steps any more. */
+  private readonly left = new AbortController();
   /** The page each browser's last call ended on, so the live view shows the same tab. */
   private readonly lastUrl = new WeakMap<BrowserEndpoints, string>();
 
@@ -185,8 +192,9 @@ export class BrowserTools {
     return this.closed.signal;
   }
 
-  close(): void {
+  close(maxStepsWaitMs = MAX_STEPS_WAIT_MS): void {
     this.closed.abort();
+    setTimeout(() => this.left.abort(), maxStepsWaitMs).unref();
     this.frames.close();
   }
 
@@ -246,7 +254,11 @@ export class BrowserTools {
           return answer(`${head}\n${describeExecution(execution)}`);
         } catch (error) {
           // The browser is open, so its key must not get lost.
-          return answer(`${head}\nThe page did not open. ${explain(error)}`);
+          const restarting = error instanceof ApiError && error.code === "steps_running";
+          const why = restarting
+            ? "The server is restarting. Call read_page in about 10 seconds to see if the page opened."
+            : `The page did not open. ${explain(error)}`;
+          return answer(`${head}\n${why}`);
         }
       }),
     );
@@ -520,7 +532,7 @@ export class BrowserTools {
 
   private run(principal: Principal, key: string, request: CommandRequest) {
     return this.use(principal, key, async (endpoints, sessionId) => {
-      const execution = await runCommands(endpoints.api, sessionId, request);
+      const execution = await runCommands(endpoints.api, sessionId, request, this.left.signal);
       if (execution.page) this.lastUrl.set(endpoints, execution.page.url);
       return execution;
     });

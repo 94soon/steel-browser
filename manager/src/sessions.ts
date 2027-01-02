@@ -29,6 +29,8 @@ const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
 /** What a person adds at a time. */
 const EXTENSION_MS = 30 * 60_000;
+/** How long a check of the browsers may hold up a start or a stop. Nobody can connect meanwhile. */
+const MAX_SWEEP_WAIT_MS = 1000;
 /** How long a switch to another Chrome waits for what is running. */
 const MAX_SWITCH_WAIT_MS = 60_000;
 
@@ -125,7 +127,11 @@ export class SessionManager {
       session.error = "The server restarted while the browser was starting";
       await this.end(session, { status: "failed", reason: "start_failed" });
     }
-    await this.sweep();
+    const first = this.sweep();
+    first.catch((error) => this.log.error({ err: error }, "First sweep failed"));
+    // One browser that hangs must not keep the others waiting. Until it answers, its session says
+    // that the server is connecting to it again.
+    await Promise.race([first, sleep(MAX_SWEEP_WAIT_MS)]);
     const loop = () => {
       this.sweepTimer = setTimeout(async () => {
         await this.sweep().catch((error) => this.log.error({ err: error }, "Sweep failed"));
@@ -165,7 +171,7 @@ export class SessionManager {
   private async stopWatching(): Promise<void> {
     this.closing = true;
     clearTimeout(this.sweepTimer);
-    await this.sweeping?.catch(() => {});
+    await Promise.race([this.sweeping?.catch(() => {}), sleep(MAX_SWEEP_WAIT_MS)]);
   }
 
   private async endAll(sessions: SessionRecord[]): Promise<void> {
