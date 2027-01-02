@@ -145,6 +145,7 @@ PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습�
 - 사람이 입력한 값은 그 브라우저가 닫힐 때까지 AI가 읽는 글과 화면에서 `••••••••`로 가리고, 로그에도 남기지 않습니다. 페이지가 값을 다른 모양으로 바꿔 보여 주면 가리지 못할 수 있습니다.
 - 대화 속 화면과 서버는 화면, 클릭, 입력을 모두 암호화해서 주고받습니다. AI 앱과 터널은 내용을 읽을 수 없습니다. 입력하기 전에는 어느 사이트에 입력하는지 확인받습니다.
 - **대화 속 화면에서 글자를 입력하는 기능은 기본으로 꺼져 있습니다.** `CHAT_TYPING=true`로 켭니다. 클릭과 스크롤은 켜져 있습니다. 관리 페이지에서는 언제나 입력할 수 있습니다.
+- 페이지가 `confirm()` 같은 창으로 물으면 화면 위에 질문과 **확인**, **취소**가 나옵니다. 글자를 받는 창은 기본값으로만 답할 수 있습니다.
 - 한 브라우저는 한 번에 한 화면에서만 조작합니다. 다른 대화 화면에서 열면 먼저 연 화면에는 **여기서 계속하기**가 나옵니다.
 
 ### 일시정지
@@ -184,7 +185,7 @@ PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습�
 | `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
 | `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
 | `IDLE_TIMEOUT_MS` | 900000 (15분) | 아무도 쓰지 않을 때 일시정지하기까지의 시간 |
-| `PAUSE_TIMEOUT_MS` | 3600000 (1시간) | 일시정지한 뒤 닫기까지의 시간. 0이면 일시정지하지 않고 바로 닫음 |
+| `PAUSE_TIMEOUT_MS` | 3600000 (1시간) | 일시정지한 뒤 닫기까지의 시간. 0이면 쓰지 않는 브라우저를 일시정지하지 않고 바로 닫음. 사람이 누른 일시정지는 그때도 1시간 |
 | `CHAT_TYPING` | false | 대화 속 화면에서 글자를 입력할 수 있는지 |
 | `BROWSER_DNS` | `1.1.1.2,1.0.0.2` | 세션 브라우저가 쓰는 DNS 서버. `system`이면 이 컴퓨터의 설정. `ALLOW_PRIVATE_NETWORKS=true`면 기본값이 `system` |
 | `CHROME_SANDBOX` | true | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔 |
@@ -213,6 +214,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 | `POST /v1/sessions/:id/revoke`, `restore` | 그 세션을 연 AI의 접근 끊기, 다시 켜기 |
 | `POST /v1/sessions/:id/extend` | 닫히는 시각을 30분 늦추기 |
 | `POST /v1/sessions/:id/take`, `hand-back` | 사람이 넘겨받기, AI에게 돌려주기 |
+| `POST /v1/sessions/:id/dialog/accept`, `dialog/dismiss` | 직접 조작하는 동안 페이지가 띄운 창에 답하기 |
 | `POST /v1/sessions/:id/pause`, `resume` | 일시정지, 이어 가기 |
 | `POST /v1/sessions/pause` | 모두 일시정지 |
 | `POST /v1/chrome/switch`, `switch/cancel` | 새 브라우저와 다른 Chrome을 쓰는 세션을 `minutes`분(기본 5) 뒤에 닫기, 취소 |

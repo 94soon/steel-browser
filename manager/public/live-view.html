@@ -94,8 +94,14 @@
       }
       #control[data-person="true"],
       #control[data-turn="true"],
+      #dialog,
       #address {
         background: var(--surface);
+      }
+      #question {
+        display: block;
+        font-weight: 600;
+        overflow-wrap: anywhere;
       }
       #site {
         display: block;
@@ -170,6 +176,11 @@
         <button id="pause"></button>
         <button id="switch"></button>
       </div>
+      <div id="dialog" class="bar" role="alert" hidden>
+        <span><span id="asks"></span><bdi id="question"></bdi></span>
+        <button id="dismiss"></button>
+        <button id="accept"></button>
+      </div>
       <div id="address" class="bar" hidden>
         <span><span id="ask"></span><bdi id="site"></bdi></span>
         <button id="confirm"></button>
@@ -242,6 +253,10 @@
           handBack: "Hand back to AI",
           back: "Back",
           reload: "Reload",
+          pageAsks: "This page asks:",
+          leave: "Leave this page?",
+          accept: "OK",
+          dismiss: "Cancel",
           askSite: "Type into this site?",
           typeHere: "Type here",
           typingInto: "You are typing into",
@@ -294,6 +309,10 @@
           handBack: "AI에게 돌려주기",
           back: "뒤로",
           reload: "새로고침",
+          pageAsks: "페이지가 묻고 있어요",
+          leave: "이 페이지를 떠날까요?",
+          accept: "확인",
+          dismiss: "취소",
           askSite: "이 사이트에 입력할까요?",
           typeHere: "여기에 입력",
           typingInto: "입력하는 곳",
@@ -349,6 +368,8 @@
       let holder;
       /** What the page needs from the person. */
       let needs;
+      /** What the page asks the person, such as with confirm(). */
+      let dialog;
       /** "person" or "idle", while the browser is paused. */
       let pausedBy;
       let allowsTyping = false;
@@ -419,6 +440,15 @@
           $(id).hidden = !person;
           setText($(id), text[id]);
         }
+
+        $("dialog").hidden = !person || !dialog;
+        setText($("asks"), text.pageAsks);
+        setText(
+          $("question"),
+          dialog?.message || (dialog?.type === "beforeunload" ? text.leave : ""),
+        );
+        $("dismiss").hidden = dialog?.type === "alert";
+        for (const id of ["accept", "dismiss"]) setText($(id), text[id]);
 
         const field = person && allowsTyping && focus?.editable ? focus : undefined;
         $("address").hidden = !field;
@@ -523,7 +553,7 @@
         state = "live";
         ({ remaining, closesBecause } = value);
         allowsTyping = value.typing;
-        needs = value.needs;
+        ({ needs, dialog } = value);
         if (pausedBy !== value.paused) notice = undefined;
         pausedBy = value.paused;
         if (holder !== value.holder) {
@@ -634,7 +664,8 @@
           else {
             // The rest was meant for a page that may not be there any more.
             queue.length = 0;
-            notice = answer.problem === "typing_off" ? "typingOff" : "notSent";
+            // An open dialog says by itself why nothing else arrives.
+            if (!dialog) notice = answer.problem === "typing_off" ? "typingOff" : "notSent";
             confirmed = undefined;
             resetKeys();
             if (allowsTyping) void findFocus();
@@ -761,7 +792,8 @@
         if (event.isComposing || event.keyCode === 229) return;
         const modifiers = modifiersOf(event);
         const isLetter = [...event.key].length === 1;
-        const isShortcut = (modifiers & 2) !== 0 && isLetter;
+        // On many keyboards, AltGr writes signs such as @, and looks like Control and Alt.
+        const isShortcut = (modifiers & 2) !== 0 && isLetter && !event.getModifierState("AltGraph");
         // Pasted text comes as a change of the field.
         if (isShortcut && event.key.toLowerCase() === "v") return;
         if (isLetter && !isShortcut) return;
@@ -818,6 +850,14 @@
       }
       $("switch").addEventListener("click", () => change(isPerson() ? "hand_back" : "take"));
       $("pause").addEventListener("click", () => change(pausedBy ? "resume" : "pause"));
+      for (const id of ["accept", "dismiss"]) {
+        $(id).addEventListener("click", async () => {
+          const events = [{ type: "dialog", accept: id === "accept" }];
+          const answer = await act({ do: "input", target: dialog?.target ?? tab, events });
+          if (answer.done) dialog = undefined;
+          render();
+        });
+      }
       for (const id of ["back", "reload"]) {
         $(id).addEventListener("click", () => push({ type: id }));
       }

@@ -19,7 +19,9 @@ import {
   createWorkerSession,
   currentWorkerSession,
   isReady,
+  notInControl,
   notePause,
+  sendInput,
   setHolder,
   type ControlState,
   type NeedsPerson,
@@ -39,6 +41,8 @@ const EXTENSION_MS = 30 * 60_000;
 const MAX_REST_WAIT_MS = 60_000;
 /** How long Chrome has to answer after a pause. */
 const WAKE_TIMEOUT_MS = 30_000;
+/** How long a pause by a person lasts when PAUSE_TIMEOUT_MS is 0. */
+const PERSON_PAUSE_MS = 60 * 60_000;
 
 interface Connection {
   endpoints?: BrowserEndpoints;
@@ -377,9 +381,14 @@ export class SessionManager {
     const connection = this.connections.get(session.id);
     if (!connection) return Promise.resolve();
     // From now on, nothing of the AI starts if it was a person.
-    if (!session.pausedBy) connection.pausing = by;
+    const announce = () => {
+      if (!session.pausedBy && connection.pausing !== "person") connection.pausing = by;
+    };
+    announce();
     return this.inTurn(connection, async () => {
       try {
+        // Again, because one that gave up before this one has cleared it.
+        announce();
         if (session.endedAt) return;
         if (session.pausedAt) {
           // Someone who pauses everything means this one too.
@@ -388,7 +397,8 @@ export class SessionManager {
         }
         await this.pauseNow(session, connection, by);
       } finally {
-        connection.pausing = undefined;
+        // A person may have asked for one while this was an idle one.
+        if (connection.pausing === by) connection.pausing = undefined;
       }
     });
   }
@@ -551,6 +561,17 @@ export class SessionManager {
     this.log.info({ sessionId: session.id, by }, "The AI has control again");
   }
 
+  /** Passes on what the person did in the browser. False when a part of it was not done. */
+  async input(session: SessionRecord, input: object, by: Actor): Promise<boolean> {
+    const endpoints = this.liveEndpoints(session);
+    if (!session.personSince) throw notInControl();
+    this.touch(session, by);
+    const { done, dialog } = await sendInput(endpoints, input);
+    const control = this.connections.get(session.id)?.control;
+    if (control) control.dialog = dialog;
+    return done;
+  }
+
   private async hold(
     session: SessionRecord,
     endpoints: BrowserEndpoints,
@@ -705,7 +726,8 @@ export class SessionManager {
   private closesAt(session: SessionRecord): number {
     const { endedAt, expiresAt, pausedAt, switchAt = Infinity } = session;
     if (!endedAt && pausedAt) {
-      const pauseEnd = pausedAt + this.config.PAUSE_TIMEOUT_MS;
+      // Without pauses for browsers that nobody uses, a person can still pause one.
+      const pauseEnd = pausedAt + (this.config.PAUSE_TIMEOUT_MS || PERSON_PAUSE_MS);
       return Math.min(pauseEnd, switchAt, this.maxExpiresAt(session));
     }
     return endedAt ?? Math.min(expiresAt, switchAt, this.idleAt(session));
@@ -755,6 +777,7 @@ export class SessionManager {
           ? ("person" as const)
           : ("ai" as const),
       needs: control?.needs ?? undefined,
+      dialog: session.personSince ? control?.dialog : undefined,
       paused: session.pausedBy,
     };
   }
@@ -824,6 +847,7 @@ export class SessionManager {
       ...(session.status === "live" && {
         control: this.controlOf(session).holder,
         needsPerson: this.controlOf(session).needs,
+        dialog: this.controlOf(session).dialog,
       }),
       warnings: (this.connections.get(session.id)?.control?.warnings ?? []).filter(this.isBlocked),
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",

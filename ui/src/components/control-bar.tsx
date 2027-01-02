@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { handBack, pauseSession, resumeSession, takeControl, type Session } from "../api";
+import {
+  acceptDialog,
+  dismissDialog,
+  handBack,
+  pauseSession,
+  resumeSession,
+  takeControl,
+  type Session,
+} from "../api";
 import { describeWarning, formatError, formatPause, needsPerson } from "../format";
 
 type Action = { label: string; run: (id: string) => Promise<unknown> };
@@ -25,6 +33,8 @@ function useAction(sessionId: string, onDone: () => void) {
 
 const pause: Action = { label: "Pause", run: pauseSession };
 const resume: Action = { label: "Resume", run: resumeSession };
+const accept: Action = { label: "OK", run: acceptDialog };
+const dismiss: Action = { label: "Cancel", run: dismissDialog };
 const take: Action = { label: "Take control", run: takeControl };
 const giveBack: Action = { label: "Hand back to AI", run: handBack };
 
@@ -34,6 +44,7 @@ export function ControlBar({ session, onChanged }: { session: Session; onChanged
   const [seen, setSeen] = useState<string>();
   const person = session.control === "person";
   const needs = person ? undefined : needsPerson(session);
+  const dialog = person ? session.dialog : undefined;
   const warning = session.warnings?.[0];
 
   return (
@@ -47,6 +58,26 @@ export function ControlBar({ session, onChanged }: { session: Session; onChanged
             {error && <span className="control-error"> {error}</span>}
           </p>
           {(person ? [giveBack] : [pause, take]).map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              className="pill-button"
+              disabled={pending !== null}
+              onClick={() => void start(action)}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {dialog && (
+        <div className="control-bar" data-attention={true} role="alert">
+          <p className="control-text">
+            {dialog.type === "beforeunload"
+              ? "Leave this page?"
+              : `The page asks: ${dialog.message}`}
+          </p>
+          {(dialog.type === "alert" ? [accept] : [dismiss, accept]).map((action) => (
             <button
               key={action.label}
               type="button"

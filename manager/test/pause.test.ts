@@ -154,6 +154,24 @@ describe("a browser that a person paused", () => {
     expect(browser.requests).toHaveLength(1);
   });
 
+  it("lasts an hour, also when unused browsers close without a pause", async () => {
+    await startAgain({ PAUSE_TIMEOUT_MS: "0" });
+    const { id } = await open();
+    await servers.api("POST", `${id}/pause`);
+    await servers.sessions.sweep();
+    expect(await state(id)).toMatchObject({ status: "live", pausedBy: "person" });
+  });
+
+  it("is closed to the AI also while an earlier pause gives up", async () => {
+    const { key, session } = await open();
+    const idle = servers.sessions.pause(session, "idle");
+    const person = servers.sessions.pause(session, "person");
+    await idle;
+    expect(() => servers.sessions.forAi(OWNER, key)).toThrow(/paused/);
+    await person;
+    expect(session.pausedBy).toBe("person");
+  });
+
   it("finishes what the AI is doing first, once", async () => {
     const { key, id, browser } = await open();
     let finish = () => {};

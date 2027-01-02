@@ -128,6 +128,13 @@ export interface SiteWarning {
   reason: "malicious" | "private_network";
 }
 
+/** A question of the page, such as confirm(), that holds up everything until it is answered. */
+export interface PageDialog {
+  target: string;
+  type: string;
+  message: string;
+}
+
 export interface ControlState {
   holder: Holder;
   /** A step of the AI, or a download, that has not finished. */
@@ -135,6 +142,8 @@ export interface ControlState {
   downloading: boolean;
   /** What the page needs from a person, as far as the AI's last look showed. */
   needs?: NeedsPerson | null;
+  /** Only while a person has control. */
+  dialog?: PageDialog;
   /** The newest first. */
   warnings?: SiteWarning[];
 }
@@ -149,6 +158,9 @@ export interface Focus {
   /** Whether both are encrypted websites. */
   safe: boolean;
 }
+
+export const notInControl = () =>
+  new ApiError(409, "not_in_control", "Take control of the browser first.");
 
 /** Undefined when the browser was opened before it knew who controls it. */
 async function controlRequest<Result>(
@@ -172,7 +184,7 @@ async function controlRequest<Result>(
   if (response.status === 404) return undefined;
   // What a person typed may be in the request, so nothing of it is repeated.
   throw response.status === 409
-    ? new ApiError(409, "not_in_control", "Take control of the browser first.")
+    ? notInControl()
     : new ApiError(502, "browser_error", "The browser could not do that. Try again.");
 }
 
@@ -189,8 +201,15 @@ export const setHolder = (endpoints: BrowserEndpoints, holder: Holder) =>
 export const focusOf = (endpoints: BrowserEndpoints, target: string) =>
   controlRequest<Focus>(endpoints, `/focus?target=${encodeURIComponent(target)}`);
 
-/** Resolves with false when it stopped, such as before typing into another site than confirmed. */
-export async function sendInput(endpoints: BrowserEndpoints, input: object): Promise<boolean> {
-  const result = await controlRequest<{ done: boolean }>(endpoints, "/input", input);
-  return result?.done ?? false;
+/** Not done when it stopped, such as before typing into another site than confirmed. */
+export async function sendInput(
+  endpoints: BrowserEndpoints,
+  input: object,
+): Promise<{ done: boolean; dialog?: PageDialog }> {
+  const result = await controlRequest<{ done: boolean; dialog?: PageDialog }>(
+    endpoints,
+    "/input",
+    input,
+  );
+  return result ?? { done: false };
 }

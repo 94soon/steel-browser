@@ -190,6 +190,22 @@ export async function buildApp({
         await sessions.handBack(session, actor(request.principal));
         return { success: true, ...sessions.describe(session) };
       });
+      // Answers what the page asks, such as with confirm(), while the person uses the browser.
+      for (const [path, accept] of [
+        ["accept", true],
+        ["dismiss", false],
+      ] as const) {
+        bodyless.post<{ Params: { id: string } }>(
+          `/v1/sessions/:id/dialog/${path}`,
+          async (request) => {
+            const session = sessions.get(request.principal, request.params.id);
+            const target = sessions.controlOf(session).dialog?.target;
+            const input = { target, events: [{ type: "dialog", accept }] };
+            if (target) await sessions.input(session, input, actor(request.principal));
+            return { success: true, ...sessions.describe(session) };
+          },
+        );
+      }
       bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/pause", async (request) => {
         const session = sessions.get(request.principal, request.params.id);
         await sessions.pause(session, "person");

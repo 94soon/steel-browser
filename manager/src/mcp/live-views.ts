@@ -6,7 +6,7 @@ import { ApiError } from "../errors.js";
 import type { BrowserEndpoints } from "../runners/runner.js";
 import type { SessionRecord } from "../session-store.js";
 import type { SessionManager } from "../sessions.js";
-import { focusOf, sendInput } from "../worker.js";
+import { focusOf } from "../worker.js";
 import { LiveFrames } from "./live-frames.js";
 import { BadMessage, ViewChannel, type SigningKeys } from "./view-channel.js";
 
@@ -219,15 +219,15 @@ export class LiveViews {
       if (action.do === "input" || action.do === "focus") {
         const endpoints = sessions.liveEndpoints(session);
         if (!session.personSince) return { problem: "not_in_control" };
-        sessions.touch(session, by);
         if (action.do === "input") {
           const { target, events, confirmed } = action;
           const types = events.some(({ type }) => type === "text" || type === "key");
           if (types && !allowTyping) return { problem: "typing_off" };
-          const done = await sendInput(endpoints, { target, events, confirmed });
+          const done = await sessions.input(session, { target, events, confirmed }, by);
           if (!types && !events.some(({ type }) => type === "up")) return { done };
           return { done, focus: allowTyping && (await focusOf(endpoints, target)) };
         }
+        sessions.touch(session, by);
         return { done: true, focus: await focusOf(endpoints, action.target) };
       }
       // Everything here comes from a person, also in an app for AI.

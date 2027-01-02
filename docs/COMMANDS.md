@@ -224,7 +224,7 @@ Request errors have no execution, so their body has no `id` or `state`. The body
 
 `invalid_operation_token` means the engine no longer knows your `after`, for example because it is older than an hour or the session holds too many records. The response carries a fresh `next`. If you sent the same commands before, check the page first, because they may have run.
 
-`person_in_control` means that a person took the browser over, and nothing runs until they hand it back. `read_first` means that a person used the browser or that it was paused, so the page may be another one. Take a snapshot first. The program that runs the browser switches between the two, and a server without one never returns these codes.
+`person_in_control` means that a person took the browser over, and nothing runs until they hand it back. `read_first` means that a person used the browser or that it was paused, so the page may be another one. Take a snapshot first. Only the `dialog` command works before that, because an open dialog has to be answered before the page can be read. The program that runs the browser switches between the two, and a server without one never returns these codes.
 
 What a person typed while in control is replaced with `••••••••` in everything that commands return. A command that could show it in another way, such as `pdf`, fails with `hidden_from_ai`.
 

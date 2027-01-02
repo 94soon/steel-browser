@@ -19,6 +19,8 @@ export interface FakeBrowser {
   holder: "anyone" | "ai" | "person" | "unknown";
   downloading: boolean;
   needs?: string;
+  /** What the page asks, as long as nobody answered. */
+  dialog?: object;
   warnings: object[];
   /** Everything that is asked of it now waits forever, so a test that does it fails. */
   paused: boolean;
@@ -163,12 +165,14 @@ async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<Fa
           working: false,
           downloading: browser.downloading,
           needs: browser.needs,
+          dialog: browser.dialog,
           warnings: browser.warnings,
         });
       }
       if (url.startsWith("/v1/control/focus")) return reply(browser.focus);
       browser.input.push(sent);
-      return reply({ done: true });
+      if (sent.events[0].type === "dialog") browser.dialog = undefined;
+      return reply({ done: true, dialog: browser.dialog });
     }
     if (url.startsWith("/v1/control")) {
       response.statusCode = 404;

@@ -163,6 +163,27 @@ describe("the live view in a chat", () => {
     expect(browser.holder).toBe("ai");
   });
 
+  it("lets the person answer what the page asks, here and in the dashboard", async () => {
+    const { key, id, browser } = await servers.open();
+    const live = await servers.view(key);
+    await live.act({ do: "take" });
+    const dialog = { target: "page-1", type: "confirm", message: "Send it?" };
+    const answer = { do: "input", target: "page-1", events: [{ type: "dialog", accept: true }] };
+    const press = { ...answer, events: [{ type: "up" }] };
+    browser.dialog = dialog;
+    await live.act(press);
+    expect((await live.watch()).value.dialog).toEqual(dialog);
+    await live.act(answer);
+    expect((await live.watch()).value.dialog).toBeUndefined();
+
+    browser.dialog = dialog;
+    await servers.sessions.sweep();
+    expect((await servers.api("GET", id)).json.dialog).toEqual(dialog);
+    await servers.api("POST", `${id}/dialog/dismiss`);
+    expect(browser.input.at(-1).events).toEqual([{ type: "dialog", accept: false }]);
+    expect((await servers.api("GET", id)).json.dialog).toBeUndefined();
+  });
+
   it("types only when that is turned on", async () => {
     const typing = { do: "input", target: "page-1", events: TYPING, confirmed: SITE };
     const first = await servers.open();
