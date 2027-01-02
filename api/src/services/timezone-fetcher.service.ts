@@ -24,9 +24,6 @@ interface TimezoneService {
 export class TimezoneFetcher {
   private logger: FastifyBaseLogger;
   private fetchPromises: Map<string, Promise<TimezoneFetchResult>> = new Map();
-  private lastDirect?: { result: TimezoneFetchResult; at: number };
-  /** Enough for the first session to use what the server looked up when it started. */
-  private readonly DIRECT_RESULT_TTL = 60_000;
   private readonly FETCH_TIMEOUT = 2000;
   private readonly PROXY_FETCH_TIMEOUT = 5000;
   private readonly PROXY_ATTEMPTS = 2;
@@ -56,14 +53,7 @@ export class TimezoneFetcher {
       return existing;
     }
 
-    if (!proxyUrl && this.lastDirect && Date.now() - this.lastDirect.at < this.DIRECT_RESULT_TTL) {
-      return Promise.resolve(this.lastDirect.result);
-    }
-
-    const fetchPromise = this.fetchTimezoneInternal(proxyUrl, timeoutMs).then((result) => {
-      if (!proxyUrl && result.timezone) this.lastDirect = { result, at: Date.now() };
-      return result;
-    });
+    const fetchPromise = this.fetchTimezoneInternal(proxyUrl, timeoutMs);
 
     this.fetchPromises.set(cacheKey, fetchPromise);
 

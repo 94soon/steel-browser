@@ -118,8 +118,6 @@ export class CDPService extends EventEmitter {
   private downloadSettings: CDPSession | null = null;
   private launchConfig?: BrowserLauncherOptions;
   private defaultLaunchConfig: BrowserLauncherOptions;
-  /** Shared, so that a session can use the lookup that the constructor starts. */
-  public readonly timezoneFetcher: TimezoneFetcher;
   private currentSessionConfig: BrowserLauncherOptions | null;
   private shuttingDown: boolean;
   private defaultTimezone: string;
@@ -181,8 +179,8 @@ export class CDPService extends EventEmitter {
     this.shuttingDown = false;
 
     // Initialize timezone fetcher for cold start
-    this.timezoneFetcher = new TimezoneFetcher(logger);
-    const coldStartTimezone = this.timezoneFetcher.getTimezone(undefined, this.defaultTimezone);
+    const timezoneFetcher = new TimezoneFetcher(logger);
+    const coldStartTimezone = timezoneFetcher.getTimezone(undefined, this.defaultTimezone);
 
     this.defaultLaunchConfig = {
       options: {

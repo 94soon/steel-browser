@@ -71,13 +71,12 @@ export class SessionService {
     seleniumService: SeleniumService;
     fileService: FileService;
     logger: FastifyBaseLogger;
-    timezoneFetcher?: TimezoneFetcher;
   }) {
     this.cdpService = config.cdpService;
     this.seleniumService = config.seleniumService;
     this.fileService = config.fileService;
     this.logger = config.logger;
-    this.timezoneFetcher = config.timezoneFetcher ?? new TimezoneFetcher(config.logger);
+    this.timezoneFetcher = new TimezoneFetcher(config.logger);
     this.activeSession = {
       id: uuidv4(),
       createdAt: new Date().toISOString(),

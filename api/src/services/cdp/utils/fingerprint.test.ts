@@ -20,6 +20,16 @@ it("keeps to the options, also when one generator makes several fingerprints", (
   expect(screen).toMatchObject({ width: 1920, height: 1080 });
 });
 
+it("gives up an impossible screen before a current version of Chrome", () => {
+  const { navigator } = generateFingerprint({
+    ...linuxChrome,
+    browsers: [{ name: "chrome", minVersion: 146 }],
+    screen: { minWidth: 1234, maxWidth: 1234, minHeight: 777, maxHeight: 777 },
+  }).fingerprint;
+
+  expect(Number(/Chrome\/(\d+)/.exec(navigator.userAgent)![1])).toBeGreaterThanOrEqual(146);
+});
+
 it("throws instead of choosing another browser", () => {
   const browsers = [{ name: "chrome" as const, minVersion: 9999 }];
 

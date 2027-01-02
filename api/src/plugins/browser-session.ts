@@ -8,7 +8,6 @@ const browserSessionPlugin: FastifyPluginAsync = async (fastify, _options) => {
     seleniumService: fastify.seleniumService,
     fileService: fastify.fileService,
     logger: fastify.log,
-    timezoneFetcher: fastify.cdpService.timezoneFetcher,
   });
   fastify.decorate("sessionService", sessionService);
 };
