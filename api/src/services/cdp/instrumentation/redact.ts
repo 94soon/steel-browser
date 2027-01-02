@@ -13,8 +13,8 @@ const MASK_CHARS = 50_000;
 const CHUNK = 1000;
 const WEB_ADDRESS = /\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s"'`<>()]+/gi;
 const SCRIPT_POSITION = /(:\d{1,7}){1,2}$/;
-const SECRET_NAME =
-  "[\\w-]{0,40}(?:pass(?:word|wd|phrase|code)|pwd|secret|token|api[-_]?key|credential|session|cookie|otp|csrf|xsrf|jwt|signature|\\bsid|\\bpin|\\bauth)[\\w-]{0,40}";
+// The mask counts as a name, because someone may have typed the word "token" itself.
+const SECRET_NAME = `[\\w-]{0,40}(?:${SECRET_MASK}|pass(?:word|wd|phrase|code)|pwd|secret|token|api[-_]?key|credential|session|cookie|otp|csrf|xsrf|jwt|signature|\\bsid|\\bpin|\\bauth)[\\w-]{0,40}`;
 
 type Rule = [RegExp, string | ((match: string, ...groups: string[]) => string)];
 

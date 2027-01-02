@@ -93,6 +93,12 @@ describe("ErrorLog", () => {
     expect(messages()[0]).not.toMatch(/whale|panda/);
   });
 
+  it("hides a secret also when its name was typed", () => {
+    log.addTyped("token", false);
+    add(logged("refused access_token=SECRET"));
+    expect(messages()[0]).not.toContain("SECRET");
+  });
+
   it("hides the values of cookies, but not ordinary words", () => {
     add(logged("theme dark, id correct-horse"));
     expect(recent(1, ["dark", "correct-horse"])[0].message).toBe("theme dark, id ••••••••");
