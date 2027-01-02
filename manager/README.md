@@ -235,7 +235,7 @@ PR을 올리면 GitHub Actions가 두 시험을 모두 돌립니다.
 | `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh` | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기 |
 | `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |
 | `src/mcp/app.ts` | 인터넷에 여는 MCP 서버의 주소들 |
-| `src/mcp/oauth.ts` | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
+| `src/mcp/oauth.ts` | 승인과 토큰. 이미 쓴 갱신 토큰의 번호만 `src/mcp/used-tokens.ts`가 같은 SQLite 파일에 저장함. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
 | `src/mcp/tools.ts`, `src/mcp/commands.ts` | AI가 쓰는 도구, 페이지 조작과 결과 정리 |
 | `src/mcp/errors-report.ts` | 오류 목록을 AI가 읽을 글로 정리. 비밀 값을 가리는 곳은 `../api/src/services/cdp/instrumentation/redact.ts` |
 | `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면 |
