@@ -1,5 +1,10 @@
 import { ProtocolError } from "puppeteer-core";
-import { getDefuddleContent, stripBase64Images } from "../../../utils/scrape/index.js";
+import {
+  defuddle,
+  DefuddleError,
+  getDefuddleContent,
+  stripBase64Images,
+} from "../../../utils/scrape/index.js";
 import type { Command } from "../commands.js";
 import { CommandError } from "../errors.js";
 import { placements } from "../locators.js";
@@ -198,10 +203,16 @@ async function markdown(
     ];
   }
   const masked = hideSecrets(source.html, htmlForms(secrets));
-  const value =
-    command.target === undefined
-      ? (await getDefuddleContent(`<html>${masked}</html>`, source.url)).contentMarkdown ?? ""
-      : await elementMarkdown(masked, source.base);
+  const value = await (command.target === undefined
+    ? getDefuddleContent(`<html>${masked}</html>`, source.url).then(
+        ({ contentMarkdown }) => contentMarkdown ?? "",
+      )
+    : elementMarkdown(masked, source.base)
+  ).catch((error) => {
+    throw error instanceof DefuddleError
+      ? new CommandError("timeout", `${error.message} Read a part of it with target.`, "markdown")
+      : error;
+  });
   return {
     ok: true,
     effect: "none",
@@ -211,12 +222,11 @@ async function markdown(
 
 async function elementMarkdown(html: string, base: string): Promise<string> {
   const href = base.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-  const { Defuddle } = await import("defuddle/node");
-  const content = await Defuddle(
-    `<html><head><base href="${href}"></head><body><p>${LEADING_H1_GUARD}</p>${html}</body></html>`,
-    "about:blank",
-    WHOLE_CONTENT,
-  );
+  const content = await defuddle({
+    html: `<html><head><base href="${href}"></head><body><p>${LEADING_H1_GUARD}</p>${html}</body></html>`,
+    url: "about:blank",
+    options: WHOLE_CONTENT,
+  });
   const markdown = content.contentMarkdown ?? "";
   return markdown.startsWith(LEADING_H1_GUARD)
     ? markdown.slice(LEADING_H1_GUARD.length).trimStart()
