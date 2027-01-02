@@ -1,4 +1,4 @@
-import { revokeAiAccess, type Session } from "../api";
+import { restoreAiAccess, revokeAiAccess, type Session } from "../api";
 import {
   formatActor,
   formatBytes,
@@ -82,8 +82,23 @@ function TurnOffAi({ sessionId, onDone }: { sessionId: string; onDone: () => voi
       label="Turn off AI access"
       buttonLabel="Turn off"
       pendingLabel="Turning off…"
-      description="The AI that opened this browser can no longer see, use or close it. A step that is already running still finishes. The browser stays open for you. This can't be undone."
+      description="The AI that opened this browser can no longer see, use or close it. A step that is already running still finishes. The browser stays open for you. You can turn it on again while the browser is open."
       onConfirm={() => revokeAiAccess(sessionId)}
+      onDone={onDone}
+    />
+  );
+}
+
+function TurnOnAi({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {
+  return (
+    <ConfirmButton
+      className="fact-action"
+      variant="primary"
+      label="Turn on AI access"
+      buttonLabel="Turn on"
+      pendingLabel="Turning on…"
+      description="The conversation that opened this browser can see, use and close it again, including everything you did in it since. Other conversations still can't."
+      onConfirm={() => restoreAiAccess(sessionId)}
       onDone={onDone}
     />
   );
@@ -107,6 +122,9 @@ export function Details({ session, onChanged }: { session: Session; onChanged: (
             )}
             {label === "AI access" && session.aiAccess === "on" && (
               <TurnOffAi sessionId={session.id} onDone={onChanged} />
+            )}
+            {label === "AI access" && session.aiAccess === "revoked" && (
+              <TurnOnAi sessionId={session.id} onDone={onChanged} />
             )}
           </dd>
         </div>

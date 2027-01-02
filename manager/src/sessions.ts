@@ -242,6 +242,20 @@ export class SessionManager {
     if (!session.endedAt) await this.runner.markRevoked(session.id);
   }
 
+  /** Lets the key that the AI already has work again. No other key ever does. */
+  async restoreControl(session: SessionRecord, by: Actor): Promise<void> {
+    if (!session.controlKeyHash) {
+      throw new ApiError(409, "no_ai_access", "No AI opened this browser, so none has a key.");
+    }
+    this.liveEndpoints(session);
+    if (!session.controlRevokedAt) return;
+    // First, so that the access stays off if this fails.
+    await this.runner.unmarkRevoked(session.id);
+    session.controlRevokedAt = undefined;
+    this.touch(session, by);
+    this.log.info({ sessionId: session.id }, "AI access restored");
+  }
+
   /** Notes that someone uses the browser, which keeps it from closing early. */
   touch(session: SessionRecord, by: Actor): void {
     if (session.endedAt) return;

@@ -152,6 +152,10 @@ export class DockerRunner implements BrowserRunner {
     });
   }
 
+  async unmarkRevoked(sessionId: string): Promise<void> {
+    await this.request("DELETE", `/volumes/${this.revokedMark(sessionId)}`, undefined, [404]);
+  }
+
   async stop(sessionId: string): Promise<void> {
     const name = this.name(sessionId);
     await this.request("DELETE", `/containers/${name}-firewall?force=1`, undefined, [404, 409]);
@@ -163,7 +167,7 @@ export class DockerRunner implements BrowserRunner {
       [304, 404],
     );
     await this.request("DELETE", `/containers/${name}?force=1&v=1`, undefined, [404, 409]);
-    await this.request("DELETE", `/volumes/${this.revokedMark(sessionId)}`, undefined, [404]);
+    await this.unmarkRevoked(sessionId);
     if (this.options.selfContainer) {
       await this.request(
         "POST",

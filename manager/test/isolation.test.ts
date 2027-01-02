@@ -214,6 +214,60 @@ describe("a revoked key", () => {
     await previous.sessions.close();
   });
 
+  it("works again after the person turns it back on, and only that key", async () => {
+    const first = await open();
+    const other = await open();
+    const act = (key: string) => tool("act", { browser_key: key, steps: [{ do: "reload" }] });
+    await api("POST", `/v1/sessions/${first.id}/revoke`);
+    runner.unmarkError = new Error("Docker is busy");
+    expect((await api("POST", `/v1/sessions/${first.id}/restore`)).status).toBe(500);
+    expect(text(await act(first.key))).toContain("turned off");
+    runner.unmarkError = undefined;
+
+    const restored = await api("POST", `/v1/sessions/${first.id}/restore`);
+    expect(restored).toMatchObject({ status: 200, json: { aiAccess: "on", status: "live" } });
+    await act(first.key);
+    expect(first.browser.requests).toHaveLength(1);
+    await act(other.key);
+    await act(first.id);
+    expect(first.browser.requests).toHaveLength(1);
+
+    // A manager that starts again agrees.
+    const previous = { app, mcp, sessions, tools };
+    await start();
+    await sessions.start();
+    await act(first.key);
+    expect(first.browser.requests).toHaveLength(2);
+    previous.tools.close();
+    await Promise.all([previous.app.close(), previous.mcp.close()]);
+    await previous.sessions.close();
+  });
+
+  it("can't be turned back on by an AI, for a closed browser or without a key", async () => {
+    const { key, id } = await open();
+    await api("POST", `/v1/sessions/${id}/revoke`);
+    const { tools: list } = await rpc("tools/list", {});
+    expect(JSON.stringify(list)).not.toMatch(/restore|revoke/);
+    const fromInternet = await mcp.inject({
+      method: "POST",
+      url: `/v1/sessions/${id}/restore`,
+      headers: { host: "localhost:3001", "steel-api-key": KEY },
+    });
+    expect(fromInternet.statusCode).toBe(404);
+    const withKey = await app.inject({
+      method: "POST",
+      url: `/v1/sessions/${id}/restore`,
+      headers: { "steel-api-key": key },
+    });
+    expect(withKey.statusCode).toBe(401);
+    await api("POST", `/v1/sessions/${id}/release`);
+    expect((await api("POST", `/v1/sessions/${id}/restore`)).status).toBe(410);
+    expect(refused(await tool("read_page", { browser_key: key }))).toBe(true);
+
+    const mine = (await api("POST", "/v1/sessions", {})).json;
+    expect((await api("POST", `/v1/sessions/${mine.id}/restore`)).status).toBe(409);
+  });
+
   it("can't be revoked from the side that is open to the internet", async () => {
     const { id } = await open();
     const response = await mcp.inject({

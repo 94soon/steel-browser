@@ -131,6 +131,11 @@ export function revokeAiAccess(id: string): Promise<Session> {
   return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/revoke`, { method: "POST" });
 }
 
+/** Only the key that the AI got when it opened the browser works again. */
+export function restoreAiAccess(id: string): Promise<Session> {
+  return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+}
+
 export async function getRecording(
   sessionId: string,
   after: number,

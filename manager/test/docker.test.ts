@@ -227,6 +227,13 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     expect(() => restarted.byKey(owner, key)).toThrow(/turned off/);
     expect(restarted.byKey(owner, otherKey).status).toBe("live");
 
+    // So does one that was turned on again.
+    await call("POST", `/v1/sessions/${session.id}/restore`);
+    expect((await frame()).status).toBe("live");
+    const again = new SessionManager(runner, loadConfig({ API_KEY: KEY }), log);
+    await again.sweep();
+    expect(again.byKey(owner, key).status).toBe("live");
+
     await tool("close_browser", { browser_key: otherKey });
     await call("POST", `/v1/sessions/${session.id}/release`);
     tools.close();

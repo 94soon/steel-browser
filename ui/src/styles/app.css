@@ -873,9 +873,13 @@ p {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--red-11);
+  color: var(--sand-12);
   white-space: nowrap;
   cursor: pointer;
+}
+
+.fact-action[data-variant="danger"] {
+  color: var(--red-11);
 }
 
 .fact-action:hover {

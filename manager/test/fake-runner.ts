@@ -30,6 +30,7 @@ export class FakeRunner implements BrowserRunner {
   startDelay: Promise<void> = Promise.resolve();
   exitOnStart?: string;
   stopError?: Error;
+  unmarkError?: Error;
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
     await this.startDelay;
@@ -41,6 +42,11 @@ export class FakeRunner implements BrowserRunner {
 
   async markRevoked(sessionId: string): Promise<void> {
     this.revoked.add(sessionId);
+  }
+
+  async unmarkRevoked(sessionId: string): Promise<void> {
+    if (this.unmarkError) throw this.unmarkError;
+    this.revoked.delete(sessionId);
   }
 
   async stop(sessionId: string): Promise<void> {

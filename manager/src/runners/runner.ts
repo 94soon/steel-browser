@@ -22,7 +22,7 @@ export interface BrowserSpec {
 export interface BrowserInstance {
   sessionId: string;
   metadata: Record<string, string>;
-  /** Whether `markRevoked` was called for it. */
+  /** Whether it has the mark that `markRevoked` sets. */
   revoked: boolean;
   /** Missing once the browser's environment has stopped. */
   endpoints?: BrowserEndpoints;
@@ -39,6 +39,8 @@ export interface BrowserRunner {
   start(spec: BrowserSpec): Promise<BrowserEndpoints>;
   /** Notes that the AI's access was taken away, so that a restarted manager still knows it. */
   markRevoked(sessionId: string): Promise<void>;
+  /** Takes that note back. Does nothing when there is none. */
+  unmarkRevoked(sessionId: string): Promise<void>;
   /** Removes everything that belongs to the session. Does nothing when it is already gone. */
   stop(sessionId: string): Promise<void>;
   /** Everything this manager has started that has not been removed, stopped ones included. */

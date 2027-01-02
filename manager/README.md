@@ -98,6 +98,7 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 - AI에게는 브라우저 목록을 주지 않습니다. 전체 목록은 관리 페이지에만 있습니다.
 - 대화가 키를 잃으면 새 브라우저를 열어야 합니다. 옛 브라우저는 쓰지 않으면 닫힙니다.
 - 관리 페이지의 **Details > AI access > Turn off**로 키를 끊을 수 있습니다. 브라우저는 열려 있어서 사람은 계속 쓸 수 있습니다. 이미 실행 중인 단계는 끝까지 실행되므로, 바로 멈추려면 **Release session**을 누릅니다.
+- 브라우저가 열려 있는 동안에는 같은 자리의 **Turn on**으로 다시 켤 수 있습니다. 원래 열었던 대화의 키만 다시 통하고, AI는 스스로 켤 수 없습니다.
 - 관리 페이지나 API로 연 브라우저에는 조작 키가 없어서 AI가 쓸 수 없습니다.
 - 서버는 어느 대화가 보낸 요청인지 알 수 없고 키만 확인합니다. 키를 다른 대화에 직접 알려 주면 거기서도 쓸 수 있습니다.
 
@@ -136,7 +137,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 | `POST /v1/sessions` | 세션 만들기. steel-browser의 옵션에 `timeout`(밀리초)을 더해 받음 |
 | `GET /v1/sessions`, `GET /v1/sessions/:id` | 목록, 상태 |
 | `POST /v1/sessions/:id/release` | 그 세션만 종료 |
-| `POST /v1/sessions/:id/revoke` | 그 세션을 연 AI의 접근 끊기 |
+| `POST /v1/sessions/:id/revoke`, `restore` | 그 세션을 연 AI의 접근 끊기, 다시 켜기 |
 | `POST /v1/sessions/release` | 내 세션 모두 종료 |
 | `POST /v1/sessions/:id/commands` | 클릭, 입력 같은 명령 실행 |
 | `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf` | 지금 페이지 읽기 |
