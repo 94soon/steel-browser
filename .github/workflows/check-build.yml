@@ -31,9 +31,7 @@ jobs:
         run: |
           docker build -t steel-browser -f ./Dockerfile .
 
-      - name: Build the latest Steel Browser API image
-        run: |
-          docker build -t steel-browser-api -f ./api/Dockerfile .
+      # The API image is built, and used, by the manager's tests in test.yml.
       - name: Build the latest Steel Browser UI image
         run: |
           docker build -t steel-browser-ui -f ./ui/Dockerfile .

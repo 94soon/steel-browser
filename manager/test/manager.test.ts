@@ -162,8 +162,8 @@ describe("sessions", () => {
   });
 
   it("ends a session when its time is up", async () => {
-    const session = await create({ timeout: 600 });
-    expect(session.timeout).toBe(600);
+    const session = await create({ timeout: 200 });
+    expect(session.timeout).toBe(200);
     await expect
       .poll(async () => (await call("GET", `/v1/sessions/${session.id}`)).json, { timeout: 3000 })
       .toMatchObject({ status: "released", endReason: "timeout" });

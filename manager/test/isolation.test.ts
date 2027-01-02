@@ -282,12 +282,10 @@ describe("a revoked key", () => {
 });
 
 describe("a browser that nobody uses", () => {
-  const IDLE = 400;
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  beforeEach(async () => {
-    await stop();
-    await start({ IDLE_TIMEOUT_MS: String(IDLE) });
-  });
+  /** As if this much of the allowed time had passed since the last use. */
+  const pass = (id: string, share: number) => {
+    sessions.get({ ownerId: "local" }, id).lastUsedAt -= sessions.idleTimeoutMs * share;
+  };
   const state = async (id: string) => {
     await sessions.sweep();
     return (await api("GET", `/v1/sessions/${id}`)).json;
@@ -295,10 +293,10 @@ describe("a browser that nobody uses", () => {
 
   it("closes, although its live view is open", async () => {
     const { key, id, browser } = await open();
-    await wait(IDLE * 0.6);
+    pass(id, 0.6);
     await tool("live_frame", { browser_key: key }).catch(() => {});
     await api("GET", `/v1/sessions/${id}/live-details`);
-    await wait(IDLE * 0.6);
+    pass(id, 0.6);
     expect(await state(id)).toMatchObject({ status: "released", endReason: "idle" });
     expect(browser.requests.map(({ method }) => method)).toEqual(["GET"]);
     expect(text(await tool("read_page", { browser_key: key }))).toContain("open_browser");
@@ -306,12 +304,12 @@ describe("a browser that nobody uses", () => {
 
   it("stays open while an AI or a person uses it", async () => {
     const { key, id } = await open();
-    await wait(IDLE * 0.6);
+    pass(id, 0.6);
     await tool("act", { browser_key: key, steps: [{ do: "reload" }] });
-    await wait(IDLE * 0.6);
+    pass(id, 0.6);
     expect(await state(id)).toMatchObject({ status: "live", lastUsedBy: { via: "mcp" } });
     await api("POST", `/v1/sessions/${id}/commands`, {});
-    await wait(IDLE * 0.6);
+    pass(id, 0.6);
     expect(await state(id)).toMatchObject({ status: "live", lastUsedBy: { via: "api" } });
 
     // Clicks and keys in the live view arrive over a session link. Answers to pings don't count.
@@ -321,10 +319,14 @@ describe("a browser that nobody uses", () => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/s/${id}/${linkToken}/v1/sessions/cast`);
     await new Promise((resolve) => socket.once("message", resolve));
     socket.send("click");
-    await wait(IDLE * 0.6);
-    expect(await state(id)).toMatchObject({ status: "live", lastUsedBy: { via: "link" } });
+    await expect
+      .poll(async () => (await state(id)).lastUsedBy, { interval: 10 })
+      .toEqual({
+        via: "link",
+      });
+    pass(id, 1);
     socket.pong();
-    await wait(IDLE * 0.6);
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await state(id)).endReason).toBe("idle");
   });
 

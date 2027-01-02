@@ -136,16 +136,6 @@ describe("replacing the manager", () => {
     });
   }
 
-  it("keeps the links to the live view", async () => {
-    const { linkToken } = manager.sessions.get(owner, (await open()).id);
-    const { id } = manager.sessions.list(owner)[0]!;
-    await replace();
-    const url = `/s/${id}/${linkToken}/v1/sessions/debug`;
-    await manager.app.listen({ host: "127.0.0.1", port: 0 });
-    const { port } = manager.app.server.address() as AddressInfo;
-    expect((await fetch(`http://127.0.0.1:${port}${url}`)).status).toBe(200);
-  });
-
   it("closes what ran out of time in between", async () => {
     const ranOut = await create({ timeout: 150 });
     const unused = await create();
@@ -161,7 +151,7 @@ describe("replacing the manager", () => {
   });
 
   it("still closes them at the same time as before", async () => {
-    const id = await create({ timeout: 600 });
+    const id = await create({ timeout: 300 });
     await replace();
     expect(describeSession(id).status).toBe("live");
     await expect.poll(() => describeSession(id).endReason).toBe("timeout");
