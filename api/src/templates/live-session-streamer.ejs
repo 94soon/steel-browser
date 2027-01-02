@@ -672,6 +672,8 @@
                       this[`on${type}`]?.({ data: data instanceof ArrayBuffer ? new Blob([data]) : data });
                   };
                   window.parent.postMessage({ type: 'openLiveSocket', search: new URL(url).search }, '*', [port2]);
+                  // Unlike a WebSocket, the relayed one doesn't close by itself when this page goes away.
+                  window.addEventListener('pagehide', () => this.close());
               }
 
               send(data) {

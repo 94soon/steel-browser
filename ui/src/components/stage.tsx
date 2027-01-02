@@ -105,6 +105,8 @@ function LiveFrame({ url, castUrl, ratio }: { url: string; castUrl: string; rati
       tabIndex={0}
     >
       <iframe
+        // A new frame for a new address, so that the old page can't use the new relay.
+        key={src.toString()}
         ref={frame}
         src={src.toString()}
         title="Live view"

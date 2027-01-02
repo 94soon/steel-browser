@@ -5,7 +5,7 @@ import ejs from "ejs";
 import puppeteer, { type Browser } from "puppeteer-core";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { getChromeExecutablePath } from "../../utils/browser.js";
 
 const TEMPLATE = new URL("../../templates/live-session-streamer.ejs", import.meta.url);
@@ -117,6 +117,18 @@ describe("the live view in a browser that doesn't let a sandboxed page connect",
 
     await page.evaluate(() => (window as any).stop());
     await expect.poll(() => sockets.clients.size).toBe(0);
+    await page.close();
+  });
+
+  it("closes the sockets of a page that was reloaded", async () => {
+    const { page, frame } = await openView("?socketRelay=true");
+    await expect.poll(() => sockets.clients.size).toBe(2);
+    const before = [...sockets.clients];
+    await frame.evaluate(() => location.reload());
+    await expect
+      .poll(() => before.every(({ readyState }) => readyState === WebSocket.CLOSED))
+      .toBe(true);
+    await expect.poll(() => sockets.clients.size).toBe(2);
     await page.close();
   });
 
