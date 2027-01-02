@@ -93,13 +93,20 @@ export function refuseUpgrade(socket: Duplex, status: number): void {
   }
 }
 
-/** Forwards a WebSocket. Both sides close together. */
+/** Pongs and the like are sent by themselves, so only text and binary frames show that it's used. */
+const isControlFrame = (chunk: Buffer) => ((chunk[0] ?? 0) & 0x0f) >= 8;
+
+/**
+ * Forwards a WebSocket. Both sides close together. Calls `onUse` when the client sends something.
+ * It looks at the start of each chunk only, which is enough to tell a busy client from a silent one.
+ */
 export function proxyUpgrade(
   request: IncomingMessage,
   socket: Duplex,
   head: Buffer,
   target: Endpoint,
   path: string,
+  onUse: () => void,
 ): void {
   const upstream = http.request({
     ...target,
@@ -124,6 +131,9 @@ export function proxyUpgrade(
     upstreamSocket.on("error", () => socket.destroy());
     upstreamSocket.on("close", () => socket.destroy());
     socket.on("close", () => upstreamSocket.destroy());
+    socket.on("data", (chunk: Buffer) => {
+      if (!isControlFrame(chunk)) onUse();
+    });
     upstreamSocket.pipe(socket).pipe(upstreamSocket);
   });
   upstream.end();

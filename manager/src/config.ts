@@ -25,6 +25,8 @@ const envSchema = z.object({
     // Longer delays overflow setTimeout.
     z.number().max(2 ** 31 - 1),
   ),
+  // When a session ends because neither an AI nor a person uses it.
+  IDLE_TIMEOUT_MS: positiveInt(15 * 60_000),
   INSTANCE_NAME: z
     .string()
     .regex(/^[a-z0-9][a-z0-9-]{0,30}$/, "Use lowercase letters, digits and dashes.")

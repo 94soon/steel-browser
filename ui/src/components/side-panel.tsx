@@ -186,11 +186,13 @@ export function SidePanel({
   side,
   origin,
   onErrorsChange,
+  onChanged,
 }: {
   session: Session;
   side: Side;
   origin: string | undefined;
   onErrorsChange: (hasErrors: boolean) => void;
+  onChanged: () => void;
 }) {
   return (
     <>
@@ -206,7 +208,7 @@ export function SidePanel({
             <h2 className="side-title">Details</h2>
           </div>
           <div className="side-body">
-            <Details session={session} />
+            <Details session={session} onChanged={onChanged} />
           </div>
         </section>
       )}

@@ -10,7 +10,7 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from "fastify";
-import type { Authenticator, Principal } from "./auth.js";
+import type { Actor, Authenticator, Principal } from "./auth.js";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
 import type { SessionManager } from "./sessions.js";
@@ -67,6 +67,9 @@ interface AppOptions {
   dashboardDir?: URL;
 }
 
+const LINK: Actor = { via: "link" };
+const actor = ({ app }: Principal): Actor => ({ via: "api", ...(app && { app }) });
+
 function splitUrl(url: string): { path: string; query: string } {
   const index = url.indexOf("?");
   return index < 0
@@ -120,7 +123,9 @@ export async function buildApp({
     });
 
     api.post("/v1/sessions", async (request) =>
-      sessions.describe(await sessions.create(request.principal, request.body)),
+      sessions.describe(
+        await sessions.create(request.principal, request.body, actor(request.principal)),
+      ),
     );
     api.get("/v1/sessions", async (request) => ({
       sessions: sessions.list(request.principal).map((session) => sessions.describe(session)),
@@ -133,12 +138,19 @@ export async function buildApp({
     await api.register(async (bodyless) => {
       // These need no body, and some clients send an empty one marked as JSON.
       ignoreBodies(bodyless);
-      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/release", async (request) => ({
-        success: true,
-        ...sessions.describe(await sessions.release(request.principal, request.params.id)),
-      }));
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/release", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.release(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
+      // Takes the browser away from the AI that opened it. The person can go on using it.
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/revoke", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.revokeControl(session);
+        return { success: true, ...sessions.describe(session) };
+      });
       bodyless.post("/v1/sessions/release", async (request) => {
-        const released = await sessions.releaseAll(request.principal);
+        const released = await sessions.releaseAll(request.principal, actor(request.principal));
         return {
           success: true,
           message: `Released ${released.length} session(s).`,
@@ -162,6 +174,8 @@ export async function buildApp({
           throw new ApiError(404, "not_found", "Not found.");
         }
         const { api: target } = sessions.liveEndpoints(session);
+        // The dashboard reads in the background, so reading doesn't keep a browser open.
+        if (request.method !== "GET") sessions.touch(session, actor(request.principal));
         reply.hijack();
         proxyRequest(request.raw, reply.raw, target, `/${rest.join("/")}${query}`);
       };
@@ -197,12 +211,14 @@ export async function buildApp({
       const { path, query } = splitUrl(request.url ?? "");
       const [, prefix, id, token, ...segments] = path.split("/");
       if (prefix !== "s" || !id || !token) throw notFound();
-      const { api: target, cdp } = sessions.liveEndpoints(sessions.byLink(id, token));
+      const session = sessions.byLink(id, token);
+      const { api: target, cdp } = sessions.liveEndpoints(session);
+      const onUse = () => sessions.touch(session, LINK);
       const rest = `/${segments.join("/")}`;
       if (rest.startsWith("/cdp/")) {
-        proxyUpgrade(request, socket, head, cdp, rest.slice("/cdp".length) + query);
+        proxyUpgrade(request, socket, head, cdp, rest.slice("/cdp".length) + query, onUse);
       } else if (LINK_SOCKETS.test(rest)) {
-        proxyUpgrade(request, socket, head, target, rest + query);
+        proxyUpgrade(request, socket, head, target, rest + query, onUse);
       } else {
         throw notFound();
       }

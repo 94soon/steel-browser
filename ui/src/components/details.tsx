@@ -1,12 +1,15 @@
-import type { Session } from "../api";
+import { revokeAiAccess, type Session } from "../api";
 import {
+  formatActor,
   formatBytes,
   formatDate,
   formatDuration,
   formatEndReason,
   formatProxy,
+  formatTime,
   sessionPhase,
 } from "../format";
+import { ConfirmButton } from "./confirm-button";
 import { CopyButton } from "./copy-button";
 
 type Detail = {
@@ -14,6 +17,8 @@ type Detail = {
   value: string;
   copy?: boolean;
 };
+
+const aiAccess = { on: "On", revoked: "Turned off", none: "None" };
 
 function detailsFor(session: Session): Detail[][] {
   const ended = sessionPhase(session) === "ended";
@@ -27,14 +32,27 @@ function detailsFor(session: Session): Detail[][] {
     { label: "Started", value: formatDate(session.createdAt) },
     { label: "Duration", value: formatDuration(session.duration) },
   ];
+  const use: Detail[] = [];
+  if (session.openedBy) use.push({ label: "Opened by", value: formatActor(session.openedBy) });
+  if (session.lastUsedBy && session.lastUsedAt) {
+    const time = formatTime(session.lastUsedAt).slice(0, 5);
+    use.push({ label: "Last used", value: `${time} · ${formatActor(session.lastUsedBy)}` });
+  }
+  if (session.aiAccess && !ended) {
+    use.push({ label: "AI access", value: aiAccess[session.aiAccess] });
+  }
   if (ended) {
     if (session.endedAt) time.push({ label: "Ended", value: formatDate(session.endedAt) });
     time.push({ label: "End reason", value: formatEndReason(session) });
+    if (session.endedBy) time.push({ label: "Ended by", value: formatActor(session.endedBy) });
   } else {
     time.push({
       label: "Timeout",
       value: session.expiresAt ? formatDuration(session.timeout) : "None",
     });
+    if (session.idleTimeout) {
+      time.push({ label: "Idle timeout", value: formatDuration(session.idleTimeout) });
+    }
   }
 
   const browser: Detail[] = [
@@ -54,10 +72,24 @@ function detailsFor(session: Session): Detail[][] {
   }
   browser.push({ label: "Selenium", value: session.isSelenium ? "On" : "Off" });
 
-  return [address, time, browser];
+  return [address, use, time, browser].filter((group) => group.length > 0);
 }
 
-export function Details({ session }: { session: Session }) {
+function TurnOffAi({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {
+  return (
+    <ConfirmButton
+      className="fact-action"
+      label="Turn off AI access"
+      buttonLabel="Turn off"
+      pendingLabel="Turning off…"
+      description="The AI that opened this browser can no longer see, use or close it. A step that is already running still finishes. The browser stays open for you. This can't be undone."
+      onConfirm={() => revokeAiAccess(sessionId)}
+      onDone={onDone}
+    />
+  );
+}
+
+export function Details({ session, onChanged }: { session: Session; onChanged: () => void }) {
   return detailsFor(session).map((group) => (
     <dl key={group[0]?.label} className="facts">
       {group.map(({ label, value, copy }) => (
@@ -72,6 +104,9 @@ export function Details({ session }: { session: Session }) {
               <span className="fact-value" title={value}>
                 {value}
               </span>
+            )}
+            {label === "AI access" && session.aiAccess === "on" && (
+              <TurnOffAi sessionId={session.id} onDone={onChanged} />
             )}
           </dd>
         </div>

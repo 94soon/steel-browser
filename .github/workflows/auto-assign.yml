@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   assign:
+    # Only for the original repository. Forks don't have its accounts and packages.
+    if: github.repository == 'steel-dev/steel-browser'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

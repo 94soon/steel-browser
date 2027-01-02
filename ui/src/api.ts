@@ -6,10 +6,22 @@ import type {
   SessionDetails,
 } from "./client";
 
+/** Who did something: an AI app, the dashboard or the API, or a session link. */
+export type Actor = { via: "mcp" | "api" | "link"; app?: string };
+
 /** A session as the session manager (manager/) or a single steel-browser describes it. */
 export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "duration" | "timeout"> &
   Partial<SessionDetails> & {
     expiresAt?: string;
+    /** When it closes if nobody uses it from now on. */
+    closesAt?: string;
+    idleTimeout?: number;
+    /** Whether the AI that opened it may still use it. "none" when a person opened it. */
+    aiAccess?: "on" | "revoked" | "none";
+    openedBy?: Actor;
+    lastUsedAt?: string;
+    lastUsedBy?: Actor;
+    endedBy?: Actor;
     endedAt?: string;
     endReason?: string;
     error?: string;
@@ -113,6 +125,10 @@ export function releaseSession(id: string): Promise<ReleaseSession> {
   return request<ReleaseSession>(`/v1/sessions/${encodeURIComponent(id)}/release`, {
     method: "POST",
   });
+}
+
+export function revokeAiAccess(id: string): Promise<Session> {
+  return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/revoke`, { method: "POST" });
 }
 
 export async function getRecording(
