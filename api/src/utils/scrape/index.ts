@@ -1,3 +1,4 @@
+export { defuddle, DefuddleError } from "./defuddle.js";
 export { cleanHtml } from "./cleanHtml.js";
 export { getDefuddleContent } from "./readability.js";
 export { isJsonContentType, jsonToMarkdown } from "./jsonToMarkdown.js";
