@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { safeEqual, type Principal } from "../auth.js";
+import { SqliteUsedTokens, type UsedTokens } from "./used-tokens.js";
 
 const CODE_TTL_MS = 5 * 60_000;
 const ACCESS_TTL_MS = 60 * 60_000;
@@ -81,9 +82,10 @@ function sameCallback(registered: string, given: string): boolean {
 /**
  * The smallest OAuth server that Claude can sign in to: authorization code with PKCE.
  *
- * Tokens and client registrations are signed instead of stored, so they survive a restart and
- * need no database. Changing the secret (the API key) signs every client out. Who approves a
- * sign-in is decided by the caller of `approve`, which is where Google sign-in would go.
+ * Tokens and client registrations are signed instead of stored, so they survive a restart. Only
+ * the IDs of used refresh tokens are stored. Changing the secret (the API key) signs every client
+ * out. Who approves a sign-in is decided by the caller of `approve`, which is where Google sign-in
+ * would go.
  */
 export class OAuthServer {
   private readonly signingKey: Buffer;
@@ -91,11 +93,11 @@ export class OAuthServer {
     string,
     AuthorizationRequest & { ownerId: string; expiresAt: number }
   >();
-  private readonly usedRefreshTokens = new Map<string, { usedAt: number; expiresAt: number }>();
 
   constructor(
     secret: string,
     private readonly now: () => number = Date.now,
+    private readonly usedTokens: UsedTokens = new SqliteUsedTokens(),
   ) {
     this.signingKey = createHmac("sha256", secret).update("steel-manager oauth v1").digest();
   }
@@ -217,22 +219,17 @@ export class OAuthServer {
   private refresh(form: Record<string, string | undefined>, resource: string) {
     this.forgetExpired();
     const claims = this.open<TokenClaims>("refresh", form.refresh_token ?? "");
-    const used = claims && this.usedRefreshTokens.get(claims.id);
+    const usedAt = claims && this.usedTokens.usedAt(claims.id);
     if (
       !claims ||
       claims.expiresAt <= this.now() ||
       claims.clientId !== form.client_id ||
       claims.resource !== resource ||
-      (used && this.now() - used.usedAt > REFRESH_GRACE_MS)
+      (usedAt != null && this.now() - usedAt > REFRESH_GRACE_MS)
     ) {
       throw new OAuthError("invalid_grant", "The refresh token is not valid. Sign in again.");
     }
-    if (!used) {
-      this.usedRefreshTokens.set(claims.id, {
-        usedAt: this.now(),
-        expiresAt: claims.expiresAt,
-      });
-    }
+    if (usedAt == null) this.usedTokens.add(claims.id, this.now(), claims.expiresAt);
     return this.issue(claims.ownerId, claims.clientId, resource);
   }
 
@@ -304,8 +301,9 @@ export class OAuthServer {
   }
 
   private forgetExpired(): void {
-    for (const map of [this.codes, this.usedRefreshTokens]) {
-      for (const [key, { expiresAt }] of map) if (expiresAt <= this.now()) map.delete(key);
+    for (const [code, { expiresAt }] of this.codes) {
+      if (expiresAt <= this.now()) this.codes.delete(code);
     }
+    this.usedTokens.forgetExpired(this.now());
   }
 }

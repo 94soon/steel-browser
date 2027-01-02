@@ -5,6 +5,7 @@ import { OpenRequests } from "./drain.js";
 import { buildMcpApp } from "./mcp/app.js";
 import { OAuthServer } from "./mcp/oauth.js";
 import { BrowserTools } from "./mcp/tools.js";
+import { SqliteUsedTokens } from "./mcp/used-tokens.js";
 import { SigningKeys } from "./mcp/view-channel.js";
 import { ChromeWatch } from "./chrome-watch.js";
 import { dockerRunner } from "./runners/from-config.js";
@@ -42,6 +43,7 @@ const runner = await dockerRunner(config);
 const store = config.STATE_DIR
   ? new SqliteSessionStore(config.STATE_DIR, config.INSTANCE_NAME)
   : undefined;
+const usedTokens = new SqliteUsedTokens(store?.path);
 const sessions = new SessionManager(runner, config, log, store);
 const authenticate = apiKeyAuthenticator(config.API_KEY);
 const chrome = new ChromeWatch(runner, log);
@@ -56,7 +58,7 @@ const tools = await BrowserTools.create({
 });
 const mcp = await buildMcpApp({
   tools,
-  oauth: new OAuthServer(config.API_KEY),
+  oauth: new OAuthServer(config.API_KEY, Date.now, usedTokens),
   authenticate,
   publicUrl: config.MCP_PUBLIC_URL,
   loggerInstance: log,
@@ -94,6 +96,7 @@ for (const [signal, stop] of [
     try {
       await stop();
       store?.close();
+      usedTokens.close();
       process.exit(0);
     } catch (error) {
       log.error(error);

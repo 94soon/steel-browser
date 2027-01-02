@@ -262,21 +262,21 @@ npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 �
 
 PR을 올리면 GitHub Actions가 두 시험을 모두 돌립니다.
 
-| 파일                                                                       | 맡은 일                                                                                                    |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `src/sessions.ts`                                                          | 세션의 시작과 끝, 한도, 타임아웃, 정리                                                                     |
-| `src/session-store.ts`                                                     | 세션 목록을 두는 곳. Docker 볼륨의 SQLite 파일이고, `STATE_DIR`이 없으면 메모리                            |
-| `src/index.ts`, `src/drain.ts`                                             | 시작, 그리고 다음 관리 서버에 넘기기(`SIGTERM`)와 모두 닫기(`SIGINT`)                                      |
-| `src/runners/runner.ts`                                                    | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현                                         |
-| `src/runners/docker.ts`                                                    | Docker로 띄우기                                                                                            |
-| `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh`            | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기                                                 |
-| `src/auth.ts`                                                              | 요청한 사람 확인. Google 로그인은 여기에 추가                                                              |
-| `src/mcp/app.ts`                                                           | 인터넷에 여는 MCP 서버의 주소들                                                                            |
-| `src/mcp/oauth.ts`                                                         | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함                                           |
-| `src/mcp/tools.ts`, `src/mcp/commands.ts`                                  | AI가 쓰는 도구, 페이지 조작과 결과 정리                                                                    |
-| `src/mcp/errors-report.ts`                                                 | 오류 목록을 AI가 읽을 글로 정리. 비밀 값을 가리는 곳은 `../api/src/services/cdp/instrumentation/redact.ts` |
-| `src/mcp/live-views.ts`, `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면과 직접 조작                                                                            |
-| `src/mcp/view-channel.ts`, `public/view-channel.js`                        | 그 화면과 서버 사이의 암호화                                                                               |
-| `../api/src/services/human-control`                                        | 누가 조작하는지, 사람이 입력한 값 가리기, 막힌 이유와 막은 사이트 알아내기                                 |
-| `src/app.ts`, `src/proxy.ts`                                               | API와 세션으로의 전달, 관리 페이지                                                                         |
-| `../ui`                                                                    | 관리 페이지 화면                                                                                           |
+| 파일 | 맡은 일 |
+| --- | --- |
+| `src/sessions.ts` | 세션의 시작과 끝, 한도, 타임아웃, 정리 |
+| `src/session-store.ts` | 세션 목록을 두는 곳. Docker 볼륨의 SQLite 파일이고, `STATE_DIR`이 없으면 메모리 |
+| `src/index.ts`, `src/drain.ts` | 시작, 그리고 다음 관리 서버에 넘기기(`SIGTERM`)와 모두 닫기(`SIGINT`) |
+| `src/runners/runner.ts` | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현 |
+| `src/runners/docker.ts` | Docker로 띄우기 |
+| `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh` | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기 |
+| `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |
+| `src/mcp/app.ts` | 인터넷에 여는 MCP 서버의 주소들 |
+| `src/mcp/oauth.ts` | 승인과 토큰. 이미 쓴 갱신 토큰의 번호만 `src/mcp/used-tokens.ts`가 같은 SQLite 파일에 저장함. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
+| `src/mcp/tools.ts`, `src/mcp/commands.ts` | AI가 쓰는 도구, 페이지 조작과 결과 정리 |
+| `src/mcp/errors-report.ts` | 오류 목록을 AI가 읽을 글로 정리. 비밀 값을 가리는 곳은 `../api/src/services/cdp/instrumentation/redact.ts` |
+| `src/mcp/live-views.ts`, `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면과 직접 조작 |
+| `src/mcp/view-channel.ts`, `public/view-channel.js` | 그 화면과 서버 사이의 암호화 |
+| `../api/src/services/human-control` | 누가 조작하는지, 사람이 입력한 값 가리기, 막힌 이유와 막은 사이트 알아내기 |
+| `src/app.ts`, `src/proxy.ts` | API와 세션으로의 전달, 관리 페이지 |
+| `../ui` | 관리 페이지 화면 |

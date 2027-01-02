@@ -102,12 +102,16 @@ export class MemorySessionStore implements SessionStore {
 export class SqliteSessionStore extends MemorySessionStore {
   private readonly db: DatabaseSync;
 
+  /** Other tables of the manager can go in this file too. */
+  readonly path: string;
+
   constructor(dir: string, name: string) {
     super();
     mkdirSync(dir, { recursive: true });
     // The records hold the tokens of the session links.
     chmodSync(dir, 0o700);
-    this.db = new DatabaseSync(join(dir, `${name}.db`));
+    this.path = join(dir, `${name}.db`);
+    this.db = new DatabaseSync(this.path);
     // Browsers don't outlive a power cut, so their records needn't be safe from one either.
     this.db.exec(`
       PRAGMA journal_mode = WAL;
