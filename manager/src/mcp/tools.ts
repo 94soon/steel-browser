@@ -158,6 +158,7 @@ export interface BrowserToolsOptions {
 /** The tools an AI app sees. They only reach browsers that belong to the caller. */
 export class BrowserTools {
   private readonly frames = new LiveFrames();
+  private readonly closed = new AbortController();
   /** The page each browser's last call ended on, so the live view shows the same tab. */
   private readonly lastUrl = new WeakMap<BrowserEndpoints, string>();
 
@@ -177,7 +178,13 @@ export class BrowserTools {
     return new BrowserTools(options, inlineClient(html, client));
   }
 
+  /** Aborted when this server is about to stop. */
+  get closing(): AbortSignal {
+    return this.closed.signal;
+  }
+
   close(): void {
+    this.closed.abort();
     this.frames.close();
   }
 

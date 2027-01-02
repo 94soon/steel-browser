@@ -164,9 +164,15 @@ export async function buildMcpApp(options: McpAppOptions) {
     return reply.redirect(oauth.approve(authorization, principal, issuer), 303);
   });
 
-  // Plain JSON answers, because Cloudflare's temporary tunnels don't carry event streams.
+  // Plain JSON answers, because Cloudflare's temporary tunnels don't carry event streams. Only a
+  // subscription is a stream, and nothing depends on it: the list of tools doesn't change.
   const onerror = (error: Error) => app.log.warn({ err: error }, "MCP request failed");
-  const serve = async (request: Request, principal: Principal, parsedBody: unknown) => {
+  const serve = async (
+    request: Request,
+    principal: Principal,
+    parsedBody: unknown,
+    clientLeft: AbortSignal,
+  ) => {
     if (await isLegacyRequest(request, parsedBody)) {
       const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
@@ -185,7 +191,17 @@ export async function buildMcpApp(options: McpAppOptions) {
       responseMode: "json",
       onerror,
     });
-    return handler.fetch(request, { parsedBody });
+    const isSubscription =
+      (parsedBody as { method?: unknown } | null)?.method === "subscriptions/listen";
+    if (isSubscription && tools.closing.aborted) return new Response(null, { status: 503 });
+    const answer = await handler.fetch(request, { parsedBody });
+    if (isSubscription) {
+      // It stays open until someone ends it, so it would hold up the replacement of this server.
+      const end = () => void handler.close();
+      if (tools.closing.aborted) end();
+      else tools.closing.addEventListener("abort", end, { once: true, signal: clientLeft });
+    }
+    return answer;
   };
 
   app.route({
@@ -208,6 +224,8 @@ export async function buildMcpApp(options: McpAppOptions) {
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && name !== "content-length") headers.set(name, value);
       }
+      const clientLeft = new AbortController();
+      reply.raw.once("close", () => clientLeft.abort());
       const answer = await serve(
         new Request(resource(request), {
           method: "POST",
@@ -216,11 +234,13 @@ export async function buildMcpApp(options: McpAppOptions) {
         }),
         principal,
         request.body,
+        clientLeft.signal,
       );
+      const streamed = answer.headers.get("content-type")?.startsWith("text/event-stream");
       return reply
         .code(answer.status)
         .headers(Object.fromEntries(answer.headers))
-        .send(Buffer.from(await answer.arrayBuffer()));
+        .send(streamed ? answer.body : Buffer.from(await answer.arrayBuffer()));
     },
   });
 
