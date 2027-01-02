@@ -34,6 +34,7 @@ describe.skipIf(!chrome)("commands route", () => {
     app = Fastify();
     app.decorate("cdpService", {
       getBrowserInstance: () => browser,
+      getDownloadEvents: () => null,
       waitForPageSetup: async () => undefined,
       registerPlugin: (registered: BasePlugin) => {
         plugin = registered;

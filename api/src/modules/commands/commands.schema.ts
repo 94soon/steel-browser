@@ -38,6 +38,16 @@ const loading = z
   .optional()
   .describe("The page was still loading when the command returned.");
 
+const downloads = z
+  .array(
+    z.object({
+      id: z.string().describe("Such as f-1. Pass it to read_pdf as file."),
+      file: z.string().describe("The name the site gave it."),
+    }),
+  )
+  .optional()
+  .describe("Files, such as PDFs, that the browser began to download instead of showing them.");
+
 const interrupts = {
   dialog: Dialog.optional().describe(
     "A dialog that the command opened. It blocks the tab until it closes.",
@@ -47,6 +57,7 @@ const interrupts = {
     .array(z.string())
     .optional()
     .describe("The ids of tabs that opened while the command ran."),
+  downloads,
 };
 
 const visited = {
@@ -56,7 +67,7 @@ const visited = {
 };
 
 const RESULT_FIELDS = {
-  navigate: { url: z.string().optional(), loading },
+  navigate: { url: z.string().optional(), loading, downloads },
   back: visited,
   forward: visited,
   reload: { url: z.string().optional(), loading },
@@ -126,6 +137,18 @@ const RESULT_FIELDS = {
     ...interrupts,
   },
   pdf: { format: z.literal("pdf").optional(), data: z.string().optional() },
+  read_pdf: {
+    download: z.string().optional().describe("The id of the download that was read."),
+    file: z.string().optional().describe("The name the site gave it."),
+    value: z
+      .string()
+      .optional()
+      .describe("The text, with a line such as [Page 2] above each page."),
+    pages: z.number().int().optional().describe("How many pages the PDF has."),
+    firstPage: z.number().int().optional(),
+    lastPage: z.number().int().optional().describe("The last page in value. Go on with the next."),
+    hasText: z.boolean().optional().describe("False when these pages are only pictures."),
+  },
   scroll: {
     moved: z.boolean().optional(),
     x: z.number().optional(),
@@ -139,6 +162,7 @@ const RESULT_FIELDS = {
     tabs: z.array(z.object({ tab: z.string(), url: z.string(), title: z.string() })).optional(),
     tab: z.string().optional(),
     loading,
+    downloads,
   },
   dialog: interrupts,
 };

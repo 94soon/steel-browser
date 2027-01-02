@@ -46,8 +46,6 @@ export interface TabInfo {
 export interface TabEvents {
   dialogOpened(tab: Tab, event: Protocol.Page.JavascriptDialogOpeningEvent): void;
   dialogClosed(tab: Tab, event: Protocol.Page.JavascriptDialogClosedEvent): void;
-  downloadStarted(tab: Tab, event: Protocol.Page.DownloadWillBeginEvent): void;
-  downloadProgress(tab: Tab, event: Protocol.Page.DownloadProgressEvent): void;
   closed(tab: Tab): void;
 }
 
@@ -140,12 +138,6 @@ export class Tab {
     for (const listener of [...this.blockingListeners]) {
       listener();
     }
-  };
-  private readonly onDownloadStarted = (event: Protocol.Page.DownloadWillBeginEvent) => {
-    this.events.downloadStarted(this, event);
-  };
-  private readonly onDownloadProgress = (event: Protocol.Page.DownloadProgressEvent) => {
-    this.events.downloadProgress(this, event);
   };
   private readonly onFrameNavigated = (event: Protocol.Page.FrameNavigatedEvent) => {
     if (!event.frame.parentId) {
@@ -440,8 +432,6 @@ export class Tab {
     this.worlds.clear();
     this.client?.off("Page.javascriptDialogOpening", this.onDialogOpening);
     this.client?.off("Page.javascriptDialogClosed", this.onDialogClosed);
-    this.client?.off("Page.downloadWillBegin", this.onDownloadStarted);
-    this.client?.off("Page.downloadProgress", this.onDownloadProgress);
     this.client?.off("Page.frameNavigated", this.onFrameNavigated);
     this.client?.off("Page.navigatedWithinDocument", this.onNavigatedWithinDocument);
     this.client?.off("Page.frameRequestedNavigation", this.onNavigationRequested);
@@ -461,8 +451,6 @@ export class Tab {
   private listen(client: CDPSession) {
     client.on("Page.javascriptDialogOpening", this.onDialogOpening);
     client.on("Page.javascriptDialogClosed", this.onDialogClosed);
-    client.on("Page.downloadWillBegin", this.onDownloadStarted);
-    client.on("Page.downloadProgress", this.onDownloadProgress);
     client.on("Page.frameNavigated", this.onFrameNavigated);
     client.on("Page.navigatedWithinDocument", this.onNavigatedWithinDocument);
     client.on("Page.frameRequestedNavigation", this.onNavigationRequested);
@@ -721,7 +709,7 @@ export class TabRegistry {
     stopped: () => boolean,
   ): Promise<string[]> {
     const until = Date.now() + waitMs;
-    while (this.expecting() && Date.now() < until && !stopped()) {
+    while (this.opening(ARRIVAL_MS) && Date.now() < until && !stopped()) {
       await new Promise((resolve) => setTimeout(resolve, ARRIVAL_POLL_MS));
     }
     return this.list()
@@ -729,14 +717,10 @@ export class TabRegistry {
       .map((tab) => tab.id);
   }
 
-  private expecting(): boolean {
+  /** Whether a new tab is still waiting for an answer, so that it may yet become a download. */
+  opening(maxAgeMs: number): boolean {
     const now = Date.now();
-    for (const [targetId, since] of this.arriving) {
-      if (now - since > ARRIVAL_MS) {
-        this.arriving.delete(targetId);
-      }
-    }
-    return this.arriving.size > 0;
+    return [...this.arriving.values()].some((since) => now - since <= maxAgeMs);
   }
 
   resolve(id?: string): Tab {

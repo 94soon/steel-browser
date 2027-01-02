@@ -18,6 +18,7 @@ const TOOL_CALLS: [string, object][] = [
   ["act", { steps: [{ do: "reload" }] }],
   ["read_page", {}],
   ["screenshot", {}],
+  ["read_errors", {}],
   ["run_script", { script: "1" }],
   ["show_browser", {}],
   ["live_frame", {}],
@@ -190,12 +191,13 @@ describe("a revoked key", () => {
   it("gives no result of a call that was running", async () => {
     const { key, id, browser } = await open();
     let finish = () => {};
+    browser.answer = { errors: [], total: 0 };
     browser.delay = new Promise((resolve) => (finish = resolve));
-    const running = tool("read_page", { browser_key: key });
-    await expect.poll(() => browser.requests.length).toBe(1);
+    const running = ["read_page", "read_errors"].map((name) => tool(name, { browser_key: key }));
+    await expect.poll(() => browser.requests.length).toBe(running.length);
     await api("POST", `/v1/sessions/${id}/revoke`);
     finish();
-    expect(text(await running)).toContain("turned off");
+    for (const result of await Promise.all(running)) expect(text(result)).toContain("turned off");
   });
 
   it("stays revoked when the manager starts again, and other keys keep working", async () => {

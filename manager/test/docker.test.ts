@@ -25,6 +25,23 @@ const leftovers = () =>
   docker("network", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`) +
   docker("volume", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`);
 
+/** Without a table of its objects. Readers build it themselves. */
+const onePagePdf = (text: string) => {
+  const content = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+  const font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+  return Buffer.from(`%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R
+  /Resources << /Font << /F1 ${font} >> >> >> endobj
+4 0 obj << /Length ${content.length} >>
+stream
+${content}
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF`);
+};
+
 /** Needs Docker and the browser image. Run it with: npm run test:docker */
 describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
   let runner: DockerRunner;
@@ -203,6 +220,31 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     const acted = await tool("act", { browser_key: key, steps: [{ do: "new_tab", url }] });
     expect(acted.isError, acted.content[0].text).toBeFalsy();
     await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBe(url);
+
+    // That address refuses pages, and the AI can read why it looks broken.
+    const errors = (await tool("read_errors", { browser_key: key })).content[0].text;
+    expect(errors).toContain(`request: HTTP 401 | GET ${url}`);
+
+    // Chrome in the image downloads a PDF, and the AI can read it. The container is the only site
+    // that a test without internet access has, so it serves the file itself.
+    const site = `require("http").createServer((request, response) => {
+      response.setHeader("content-type", "application/pdf");
+      response.end(Buffer.from("${onePagePdf("Total 1,234").toString("base64")}", "base64"));
+    }).listen(8099)`;
+    docker(
+      "exec",
+      "-d",
+      container(sessions.findByKey({ ownerId: "local" }, key)),
+      "node",
+      "-e",
+      site,
+    );
+    const bill = { browser_key: key, url: "http://localhost:8099/bill", tab: "t2" };
+    await expect
+      .poll(async () => (await tool("navigate", bill)).content[0].text, { timeout: 15_000 })
+      .toContain('read_page as "pdf"');
+    const text = (await tool("read_page", { browser_key: key, as: "pdf" })).content[0].text;
+    expect(text).toContain("[Page 1]\nTotal 1,234");
 
     // Another conversation has a browser of its own, and knows the ID of this one.
     const owner = { ownerId: "local" };

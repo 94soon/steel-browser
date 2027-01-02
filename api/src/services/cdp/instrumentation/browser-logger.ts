@@ -1,4 +1,5 @@
 import { BrowserEventUnion } from "./types.js";
+import { ErrorLog } from "./error-log.js";
 import { LogStorage } from "./storage/index.js";
 import { EventEmitter } from "events";
 import { BrowserEventType, EmitEvent } from "../../../types/enums.js";
@@ -23,6 +24,7 @@ export interface BrowserLogger {
   getContext(): Readonly<Context>;
   flush?(): Promise<void>;
   getStorage?(): LogStorage | null;
+  readonly errors?: ErrorLog;
   on?(event: EmitEvent.Log, listener: (event: BrowserEventUnion, context: Context) => void): this;
   off?(event: EmitEvent.Log, listener: (event: BrowserEventUnion, context: Context) => void): this;
 }
@@ -39,8 +41,11 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
   const storage = options.storage || null;
   const enableConsoleLogging = options.enableConsoleLogging ?? true;
   const eventEmitter = new EventEmitter();
+  const errors = new ErrorLog();
 
+  // The next session must not see the errors of this one.
   const resetContext = () => {
+    errors.clear();
     context = options.initialContext ?? {};
   };
 
@@ -63,6 +68,8 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
     if (enableConsoleLogging) {
       options.baseLogger.info(mergedEvent, event.type);
     }
+
+    errors.add(event);
 
     if (storage) {
       storage.write(event, context).catch((err) => {
@@ -104,6 +111,7 @@ export function createBrowserLogger(options: CreateBrowserLoggerOptions): Browse
     getContext,
     flush,
     getStorage,
+    errors,
     on,
     off,
   };

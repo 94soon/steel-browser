@@ -3,7 +3,7 @@ import { BrowserEventType } from "../../../types/index.js";
 import { BrowserLogger } from "./browser-logger.js";
 import { attachNetworkEvents } from "./network-events.js";
 import type { AttachNetworkEventsOptions } from "./network-events.js";
-import { formatLocation, serializeRemoteObject } from "./utils.js";
+import { describeException, formatLocation, serializeRemoteObject } from "./utils.js";
 
 export interface AttachPageEventsOptions extends AttachNetworkEventsOptions {}
 
@@ -60,14 +60,26 @@ export async function attachPageEvents(
     });
   });
 
+  // What the browser itself writes to the console, such as a request that CORS or CSP blocked.
+  // Network errors are recorded as failed requests.
+  session.on("Log.entryAdded", ({ entry }: Protocol.Log.EntryAddedEvent) => {
+    if (entry.level !== "error" || entry.source === "network") return;
+    logger.record({
+      type: BrowserEventType.Console,
+      timestamp: new Date().toISOString(),
+      pageId,
+      targetType,
+      console: { level: "error", text: entry.text, loc: entry.url },
+    });
+  });
+
   session.on("Runtime.exceptionThrown", (event: Protocol.Runtime.ExceptionThrownEvent) => {
-    const desc = event.exceptionDetails.exception?.description ?? event.exceptionDetails.text;
     logger.record({
       type: BrowserEventType.PageError,
       timestamp: new Date().toISOString(),
       pageId,
       targetType,
-      error: { message: desc },
+      error: describeException(event.exceptionDetails),
     });
   });
 
