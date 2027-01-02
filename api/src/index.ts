@@ -18,6 +18,8 @@ export const server = fastify({
   trustProxy: true,
   bodyLimit: 100 * MB,
   disableRequestLogging: true,
+  // The session manager sends one, so that its log and this one can be matched.
+  requestIdHeader: "x-request-id",
 });
 
 const setupServer = async () => {
@@ -35,6 +37,11 @@ const setupServer = async () => {
   await server.register(steelBrowserPlugin, {
     fileStorage: {
       maxSizePerSession: 100 * MB,
+    },
+    // Otherwise every address a page loads, with its query, ends up in the container's log. The
+    // dashboard and read_errors get these events in another way.
+    logging: {
+      enableConsoleLogging: false,
     },
     recording: {
       maxBytes: 64 * MB,

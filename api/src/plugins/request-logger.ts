@@ -29,7 +29,8 @@ const logger: FastifyPluginAsync = async (fastify) => {
       req.log.info(
         {
           ip: getClientIp(req),
-          url: req.raw.url,
+          // Without the query, which can hold secrets.
+          url: req.raw.url?.split("?")[0],
           method: req.method,
           statusCode: reply.raw.statusCode,
           durationMs: roundMS(now() - reply.startTime),
