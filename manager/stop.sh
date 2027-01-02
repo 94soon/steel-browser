@@ -18,7 +18,7 @@ docker volume ls -q --filter "$label" | xargs -n 1 docker volume rm >/dev/null 2
 
 left=$(docker ps -aq --filter "$label" | wc -l)
 if [ "$left" -gt 0 ]; then
-  echo "닫지 못한 브라우저가 $left개 있어요. docker ps로 확인하세요." >&2
+  echo "닫지 못한 브라우저가 ${left}개 있어요. docker ps로 확인하세요." >&2
   exit 1
 fi
 echo "브라우저를 모두 닫고 서버를 껐어요."
