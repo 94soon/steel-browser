@@ -12,6 +12,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import type { Authenticator, Principal } from "../auth.js";
+import { logFailures, newRequestId } from "../request-log.js";
 import { approvalPage } from "./approval-page.js";
 import { OAuthError, type OAuthServer } from "./oauth.js";
 import type { BrowserTools } from "./tools.js";
@@ -37,6 +38,14 @@ function fields(params: URLSearchParams): Fields {
   return Object.fromEntries([...params.keys()].map((name) => [name, params.get(name)!]));
 }
 
+/** The name of an MCP method in a request. Anything else in its place stays out of the log. */
+function mcpMethod(body: unknown): string | undefined {
+  const method = (body as { method?: unknown } | null)?.method;
+  return typeof method === "string" && /^[a-z]+(\/[a-zA-Z]+){0,3}$/.test(method)
+    ? method.slice(0, 60)
+    : undefined;
+}
+
 /**
  * The only part that may be open to the internet, so it listens on a port of its own. The
  * dashboard, the session API and the session links are not reachable through it.
@@ -45,11 +54,13 @@ export async function buildMcpApp(options: McpAppOptions) {
   const { tools, oauth, authenticate, publicUrl, loggerInstance } = options;
   const app = Fastify({
     ...(loggerInstance ? { loggerInstance } : { logger: false }),
-    // Sign-in requests hold codes, so requests are not logged.
+    // Sign-in requests hold codes, so only failures are logged, without their address.
     logController: new LogController({ disableRequestLogging: true }),
+    genReqId: newRequestId,
     bodyLimit: 1024 * 1024,
     forceCloseConnections: true,
   });
+  logFailures(app);
   app.addContentTypeParser(
     "application/x-www-form-urlencoded",
     { parseAs: "string" },
@@ -59,6 +70,7 @@ export async function buildMcpApp(options: McpAppOptions) {
   app.setErrorHandler<FastifyError | OAuthError>((error, request, reply) => {
     const status = error.statusCode ?? 500;
     if (status >= 500) request.log.error({ err: error }, "Request failed");
+    request.failure = { code: error.code };
     return reply.code(status).send({
       error:
         error instanceof OAuthError
@@ -169,6 +181,7 @@ export async function buildMcpApp(options: McpAppOptions) {
   const onerror = (error: Error) => app.log.warn({ err: error }, "MCP request failed");
   const serve = async (
     request: Request,
+    requestId: string,
     principal: Principal,
     parsedBody: unknown,
     clientLeft: AbortSignal,
@@ -178,7 +191,7 @@ export async function buildMcpApp(options: McpAppOptions) {
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
       });
-      const server = tools.createServer(principal);
+      const server = tools.createServer(principal, requestId);
       await server.connect(transport);
       try {
         return await transport.handleRequest(request, { parsedBody });
@@ -186,7 +199,7 @@ export async function buildMcpApp(options: McpAppOptions) {
         await server.close();
       }
     }
-    const handler = createMcpHandler(() => tools.createServer(principal), {
+    const handler = createMcpHandler(() => tools.createServer(principal, requestId), {
       legacy: "reject",
       responseMode: "json",
       onerror,
@@ -232,10 +245,13 @@ export async function buildMcpApp(options: McpAppOptions) {
           headers,
           body: JSON.stringify(request.body),
         }),
+        request.id,
         principal,
         request.body,
         clientLeft.signal,
       );
+      // A method that this server doesn't have gets a 404 in newer versions of the protocol.
+      if (answer.status >= 400) request.failure = { mcpMethod: mcpMethod(request.body) };
       const streamed = answer.headers.get("content-type")?.startsWith("text/event-stream");
       return reply
         .code(answer.status)
