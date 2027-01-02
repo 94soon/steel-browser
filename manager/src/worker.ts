@@ -1,11 +1,17 @@
 import http from "node:http";
 import type { BrowserEndpoints, Endpoint } from "./runners/runner.js";
 import { ApiError } from "./errors.js";
+import { causeOf } from "./request-log.js";
 
 /** The session as steel-browser describes it. */
 export type WorkerSession = Record<string, unknown> & { id: string; status: string };
 
-async function request(endpoint: Endpoint, path: string, timeoutMs: number, init?: RequestInit) {
+export async function request(
+  endpoint: Endpoint,
+  path: string,
+  timeoutMs: number,
+  init?: RequestInit,
+) {
   return fetch(`http://${endpoint.host}:${endpoint.port}${path}`, {
     ...init,
     headers: { ...endpoint.headers, ...init?.headers },
@@ -64,8 +70,9 @@ export async function recentErrors(
   try {
     response = await request(api, `/v1/logs/errors?limit=${limit}`, 10_000);
     if (response.ok) return (await response.json()) as { errors: PageError[]; total: number };
-  } catch {
-    throw new ApiError(502, "browser_unreachable", "The browser did not answer. Try again.");
+  } catch (error) {
+    const text = "The browser did not answer. Try again.";
+    throw new ApiError(502, "browser_unreachable", text, causeOf(error));
   }
   if (response.status === 404) {
     throw new ApiError(
@@ -74,7 +81,12 @@ export async function recentErrors(
       "This browser was opened before the server could read errors. A new browser can do it.",
     );
   }
-  throw new ApiError(502, "browser_error", "The browser could not read its errors. Try again.");
+  throw new ApiError(
+    502,
+    "browser_error",
+    "The browser could not read its errors. Try again.",
+    `HTTP ${response.status}`,
+  );
 }
 
 export interface ChromeProcess {
