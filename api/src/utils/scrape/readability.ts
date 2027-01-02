@@ -1,4 +1,5 @@
 import type { DefuddleResponse } from "defuddle";
+import { defuddle } from "./defuddle.js";
 
 const MIN_EXTRACTED_WORDS = 50;
 const EMPTY_DOCUMENT = "<html></html>";
@@ -23,22 +24,25 @@ export const getDefuddleContent = async (
   htmlString: string,
   url?: string,
 ): Promise<DefuddleResponse> => {
-  const { Defuddle } = await import("defuddle/node");
   if (!htmlString.trim()) {
     htmlString = EMPTY_DOCUMENT;
   }
-  const primary = await Defuddle(htmlString, url, BASE_OPTIONS);
+  const primary = await defuddle({ html: htmlString, url, options: BASE_OPTIONS });
   if (!isThin(primary)) {
     return primary;
   }
 
-  const fallback = await Defuddle(stripNonContentTags(htmlString), url, {
-    ...BASE_OPTIONS,
-    contentSelector: "body",
-    removeExactSelectors: false,
-    removePartialSelectors: false,
-    removeLowScoring: false,
-    removeContentPatterns: false,
+  const fallback = await defuddle({
+    html: stripNonContentTags(htmlString),
+    url,
+    options: {
+      ...BASE_OPTIONS,
+      contentSelector: "body",
+      removeExactSelectors: false,
+      removePartialSelectors: false,
+      removeLowScoring: false,
+      removeContentPatterns: false,
+    },
   });
   if (fallback.wordCount <= primary.wordCount) {
     return primary;
