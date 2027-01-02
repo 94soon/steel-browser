@@ -4,6 +4,8 @@ import type { BrowserEndpoints, BrowserInstance, BrowserRunner, BrowserSpec } fr
 const API_PORT = 3000;
 const CDP_PORT = 9223;
 const STOP_GRACE_SECONDS = 10;
+/** How much longer than its session a browser may run before it stops by itself. */
+const LIFETIME_MARGIN_SECONDS = 300;
 const LABEL = "dev.steel-browser.manager";
 const SESSION_LABEL = `${LABEL}.session`;
 const METADATA_LABEL = `${LABEL}.metadata`;
@@ -58,7 +60,6 @@ export class DockerRunner implements BrowserRunner {
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
     const name = this.name(spec.sessionId);
-    const { selfContainer } = this.options;
     const labels = { [LABEL]: this.options.instanceName, [SESSION_LABEL]: spec.sessionId };
 
     await this.request("POST", "/networks/create", {
@@ -66,20 +67,21 @@ export class DockerRunner implements BrowserRunner {
       Driver: "bridge",
       Labels: labels,
     });
-    if (selfContainer) {
-      await this.request("POST", `/networks/${name}/connect`, {
-        Container: selfContainer,
-        // Docker publishes the manager's own port through its preferred network. If that moved
-        // here, every open connection to the manager would drop. Docker before version 28
-        // ignores this and prefers the first name in the alphabet, hence the name in compose.yml.
-        EndpointConfig: { GwPriority: -1 },
-      });
-    }
+    await this.connect(spec.sessionId);
     const loopback = [{ HostIp: "127.0.0.1", HostPort: "" }];
     await this.request("POST", `/containers/create?name=${name}`, {
       Image: this.options.image,
       // Chrome turns its sandbox off when it runs as root.
       User: "node",
+      // The image's own entrypoint, with a time limit.
+      Entrypoint: [
+        "/usr/bin/tini",
+        "--",
+        "timeout",
+        "--kill-after=10",
+        String(Math.ceil(spec.maxLifetimeMs / 1000) + LIFETIME_MARGIN_SECONDS),
+        "/app/api/entrypoint.sh",
+      ],
       Env: Object.entries({
         ...spec.env,
         DISABLE_CHROME_SANDBOX: String(!this.options.sandboxProfile),
@@ -96,7 +98,7 @@ export class DockerRunner implements BrowserRunner {
         ],
         CapDrop: ["ALL"],
         LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "2" } },
-        PortBindings: selfContainer
+        PortBindings: this.options.selfContainer
           ? {}
           : { [`${API_PORT}/tcp`]: loopback, [`${CDP_PORT}/tcp`]: loopback },
       },
@@ -108,6 +110,24 @@ export class DockerRunner implements BrowserRunner {
 
     const details = await this.request<ContainerDetails>("GET", `/containers/${name}/json`);
     return this.endpoints(name, details);
+  }
+
+  async connect(sessionId: string): Promise<void> {
+    const { selfContainer } = this.options;
+    if (!selfContainer) return;
+    try {
+      await this.request("POST", `/networks/${this.name(sessionId)}/connect`, {
+        Container: selfContainer,
+        // Docker publishes the manager's own port through its preferred network. If that moved
+        // here, every open connection to the manager would drop. Docker before version 28
+        // ignores this and prefers the first name in the alphabet, hence the name in compose.yml.
+        EndpointConfig: { GwPriority: -1 },
+      });
+    } catch (error) {
+      // A container that only restarted is still connected.
+      const connected = error instanceof DockerError && /already exists/.test(error.message);
+      if (!connected) throw error;
+    }
   }
 
   /**

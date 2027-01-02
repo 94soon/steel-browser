@@ -13,7 +13,7 @@ import Fastify, {
 import type { Actor, Authenticator, Principal } from "./auth.js";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
-import type { SessionManager } from "./sessions.js";
+import { shuttingDown, type SessionManager } from "./sessions.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -120,6 +120,7 @@ export async function buildApp({
         );
       }
       request.principal = principal;
+      if (sessions.isClosing && request.method !== "GET") throw shuttingDown();
     });
 
     api.post("/v1/sessions", async (request) =>
@@ -130,6 +131,7 @@ export async function buildApp({
     api.get("/v1/sessions", async (request) => ({
       sessions: sessions.list(request.principal).map((session) => sessions.describe(session)),
       maxSessions: sessions.maxSessions,
+      serverStartedAt: sessions.startedAt,
     }));
     api.get<{ Params: { id: string } }>("/v1/sessions/:id", async (request) =>
       sessions.describe(sessions.get(request.principal, request.params.id)),
@@ -210,9 +212,17 @@ export async function buildApp({
     }
   });
 
+  // The HTTP server waits for these when it closes, but doesn't close them.
+  const sockets = new Set<Duplex>();
+  app.addHook("preClose", async () => {
+    for (const socket of sockets) socket.destroy();
+  });
   app.server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
     try {
+      if (sessions.isClosing) throw shuttingDown();
       const { path, query } = splitUrl(request.url ?? "");
       const [, prefix, id, token, ...segments] = path.split("/");
       if (prefix !== "s" || !id || !token) throw notFound();

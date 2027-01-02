@@ -26,6 +26,8 @@ export interface FakeBrowser {
 export class FakeRunner implements BrowserRunner {
   readonly browsers = new Map<string, FakeBrowser>();
   readonly stopped: string[] = [];
+  readonly connected: string[] = [];
+  connectError?: Error;
   readonly revoked = new Set<string>();
   startDelay: Promise<void> = Promise.resolve();
   exitOnStart?: string;
@@ -38,6 +40,11 @@ export class FakeRunner implements BrowserRunner {
     this.browsers.set(spec.sessionId, browser);
     if (this.exitOnStart) this.crash(spec.sessionId, this.exitOnStart);
     return browser.endpoints;
+  }
+
+  async connect(sessionId: string): Promise<void> {
+    this.connected.push(sessionId);
+    if (this.connectError) throw this.connectError;
   }
 
   async markRevoked(sessionId: string): Promise<void> {
