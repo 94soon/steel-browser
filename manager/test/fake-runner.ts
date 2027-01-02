@@ -17,6 +17,8 @@ export interface FakeBrowser {
   exit?: string;
   /** What it answers to anything else, given the URL or not. */
   answer?: unknown;
+  /** Holds back its answers to anything else. */
+  delay?: Promise<void>;
   close(): void;
 }
 
@@ -24,6 +26,7 @@ export interface FakeBrowser {
 export class FakeRunner implements BrowserRunner {
   readonly browsers = new Map<string, FakeBrowser>();
   readonly stopped: string[] = [];
+  readonly revoked = new Set<string>();
   startDelay: Promise<void> = Promise.resolve();
   exitOnStart?: string;
   stopError?: Error;
@@ -34,6 +37,10 @@ export class FakeRunner implements BrowserRunner {
     this.browsers.set(spec.sessionId, browser);
     if (this.exitOnStart) this.crash(spec.sessionId, this.exitOnStart);
     return browser.endpoints;
+  }
+
+  async markRevoked(sessionId: string): Promise<void> {
+    this.revoked.add(sessionId);
   }
 
   async stop(sessionId: string): Promise<void> {
@@ -47,6 +54,7 @@ export class FakeRunner implements BrowserRunner {
     return [...this.browsers.values()].map(({ spec, endpoints, exit }) => ({
       sessionId: spec.sessionId,
       metadata: spec.metadata,
+      revoked: this.revoked.has(spec.sessionId),
       ...(exit ? { exit } : { endpoints }),
     }));
   }
@@ -96,6 +104,7 @@ async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
     }
     browser.requests.push({ method: request.method!, url, headers: request.headers, body });
     const { answer } = browser;
+    await browser.delay;
     if (answer) return reply(typeof answer === "function" ? answer(url) : answer);
     reply({ from: spec.sessionId, url });
   });

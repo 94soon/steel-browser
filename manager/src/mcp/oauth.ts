@@ -192,7 +192,7 @@ export class OAuthServer {
   verify(token: string, resource: string): Principal | null {
     const claims = this.open<TokenClaims>("access", token);
     if (!claims || claims.expiresAt <= this.now() || claims.resource !== resource) return null;
-    return { ownerId: claims.ownerId };
+    return { ownerId: claims.ownerId, app: this.client(claims.clientId)?.name };
   }
 
   private redeemCode(form: Record<string, string | undefined>, resource: string) {

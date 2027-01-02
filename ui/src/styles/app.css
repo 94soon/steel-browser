@@ -868,6 +868,20 @@ p {
   white-space: nowrap;
 }
 
+.fact-action {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--red-11);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fact-action:hover {
+  text-decoration: underline;
+}
+
 .fact-copy {
   display: flex;
   align-items: center;

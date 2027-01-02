@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { apiUrl, sessionPath, type Session } from "../api";
+import { apiUrl, releaseSession, sessionPath, type Session } from "../api";
 import { formatEndReason, formatRemaining, formatTime, sessionPhase } from "../format";
 import { usePageId, type OpenPage } from "../hooks";
+import { ConfirmButton } from "./confirm-button";
 import { CopyButton } from "./copy-button";
 import {
   ChevronLeftIcon,
@@ -12,7 +13,6 @@ import {
   ReplayIcon,
 } from "./icons";
 import { NewSessionButton } from "./new-session";
-import { ReleaseButton } from "./release-button";
 import type { Side } from "./side-panel";
 
 function ToggleButton({
@@ -88,7 +88,7 @@ function Meta({ session, page }: { session: Session; page: OpenPage | undefined 
       </span>
       <span className="meta-facts">
         {host && <span className="meta-host">{host} · </span>}
-        {session.expiresAt ? formatRemaining(session.expiresAt) : "Running"}
+        {session.closesAt ? formatRemaining(session.closesAt) : "Running"}
       </span>
     </p>
   );
@@ -175,7 +175,15 @@ export function TopBar({
       {session && <Meta session={session} page={page} />}
       <div className="top-bar-actions">
         {session?.status === "live" && (
-          <ReleaseButton key={session.id} sessionId={session.id} onReleased={onReleased} />
+          <ConfirmButton
+            key={session.id}
+            className="pill-button"
+            label="Release session"
+            pendingLabel="Releasing…"
+            description="This closes the browser and deletes its sign-ins, logs and replay. This can't be undone."
+            onConfirm={() => releaseSession(session.id)}
+            onDone={onReleased}
+          />
         )}
         <NewSessionButton onStarted={onStarted} />
       </div>

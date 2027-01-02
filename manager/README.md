@@ -4,6 +4,8 @@
 
 - 세션끼리 쿠키, 파일, 네트워크를 공유하지 않습니다.
 - 동시에 3개까지 뜹니다. 한도를 넘으면 실행 중인 세션은 그대로 두고 새 요청을 429로 거절합니다.
+- AI가 연 브라우저는 그 브라우저를 연 대화만 씁니다. 다른 대화는 보거나 조작하거나 닫지 못합니다.
+- 15분 동안 아무도 쓰지 않는 브라우저는 닫습니다.
 - 시간이 다 되거나 브라우저가 비정상 종료되면 컨테이너와 네트워크를 지우고 이유를 남깁니다.
 - 세션 브라우저는 집이나 회사 네트워크의 다른 기기에 접속하지 못합니다.
 
@@ -82,12 +84,24 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `open_browser`, `show_browser`, `list_browsers`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 목록, 닫기 |
+| `open_browser`, `show_browser`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 닫기 |
 | `navigate`, `act` | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행 |
 | `read_page`, `screenshot` | 페이지 내용과 탭 목록 읽기, 화면 찍기 |
 | `run_script` | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음 |
 
 조작한 뒤에는 바뀐 부분만 돌려주고, 같은 요청이 두 번 오면 한 번만 실행합니다. 파일 올리기와 내려받기는 아직 없습니다.
+
+### 대화마다 나누기
+
+`open_browser`는 그 브라우저의 **조작 키**(`browser_key`)를 돌려줍니다. 조작, 캡처, 실시간 화면, 닫기에 모두 이 키가 필요하고, 키는 브라우저를 연 대화에만 나갑니다. 관리 페이지와 기록에 보이는 세션 ID로는 AI가 아무것도 할 수 없습니다.
+
+- AI에게는 브라우저 목록을 주지 않습니다. 전체 목록은 관리 페이지에만 있습니다.
+- 대화가 키를 잃으면 새 브라우저를 열어야 합니다. 옛 브라우저는 쓰지 않으면 닫힙니다.
+- 관리 페이지의 **Details > AI access > Turn off**로 키를 끊을 수 있습니다. 브라우저는 열려 있어서 사람은 계속 쓸 수 있습니다. 이미 실행 중인 단계는 끝까지 실행되므로, 바로 멈추려면 **Release session**을 누릅니다.
+- 관리 페이지나 API로 연 브라우저에는 조작 키가 없어서 AI가 쓸 수 없습니다.
+- 서버는 어느 대화가 보낸 요청인지 알 수 없고 키만 확인합니다. 키를 다른 대화에 직접 알려 주면 거기서도 쓸 수 있습니다.
+
+클릭, 입력, AI의 도구 호출은 쓰는 것으로 치고, 화면을 보고만 있는 것은 치지 않습니다.
 
 ## 설정
 
@@ -98,6 +112,7 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 | `MAX_SESSIONS` | 3 | 동시에 띄울 수 있는 세션 수 |
 | `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
 | `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
+| `IDLE_TIMEOUT_MS` | 900000 (15분) | 아무도 쓰지 않을 때 닫기까지의 시간 |
 | `CHROME_SANDBOX` | true | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔 |
 | `ALLOW_PRIVATE_NETWORKS` | false | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지 |
 | `PUBLIC_URL` | `http://localhost:3000` | 관리 페이지에 다른 주소로 접속할 때 그 주소 |
@@ -121,6 +136,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 | `POST /v1/sessions` | 세션 만들기. steel-browser의 옵션에 `timeout`(밀리초)을 더해 받음 |
 | `GET /v1/sessions`, `GET /v1/sessions/:id` | 목록, 상태 |
 | `POST /v1/sessions/:id/release` | 그 세션만 종료 |
+| `POST /v1/sessions/:id/revoke` | 그 세션을 연 AI의 접근 끊기 |
 | `POST /v1/sessions/release` | 내 세션 모두 종료 |
 | `POST /v1/sessions/:id/commands` | 클릭, 입력 같은 명령 실행 |
 | `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf` | 지금 페이지 읽기 |
@@ -151,9 +167,12 @@ npm test              # 가짜 브라우저로 빠르게
 npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 먼저 실행
 ```
 
+PR을 올리면 GitHub Actions가 두 시험을 모두 돌립니다.
+
 | 파일 | 맡은 일 |
 | --- | --- |
 | `src/sessions.ts` | 세션의 시작과 끝, 한도, 타임아웃, 정리 |
+| `src/session-store.ts` | 세션 목록을 두는 곳. 지금은 메모리이고, 다른 저장소는 이것을 새로 구현 |
 | `src/runners/runner.ts` | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현 |
 | `src/runners/docker.ts` | Docker로 띄우기 |
 | `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |

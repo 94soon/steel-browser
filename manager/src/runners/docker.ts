@@ -144,6 +144,14 @@ export class DockerRunner implements BrowserRunner {
     await this.request("DELETE", `/containers/${name}?force=1`, undefined, [404, 409]);
   }
 
+  /** Labels of a running container can't change, so an empty volume serves as the mark. */
+  async markRevoked(sessionId: string): Promise<void> {
+    await this.request("POST", "/volumes/create", {
+      Name: this.revokedMark(sessionId),
+      Labels: { [LABEL]: this.options.instanceName, [SESSION_LABEL]: sessionId },
+    });
+  }
+
   async stop(sessionId: string): Promise<void> {
     const name = this.name(sessionId);
     await this.request("DELETE", `/containers/${name}-firewall?force=1`, undefined, [404, 409]);
@@ -155,6 +163,7 @@ export class DockerRunner implements BrowserRunner {
       [304, 404],
     );
     await this.request("DELETE", `/containers/${name}?force=1&v=1`, undefined, [404, 409]);
+    await this.request("DELETE", `/volumes/${this.revokedMark(sessionId)}`, undefined, [404]);
     if (this.options.selfContainer) {
       await this.request(
         "POST",
@@ -171,21 +180,31 @@ export class DockerRunner implements BrowserRunner {
     const filters = encodeURIComponent(
       JSON.stringify({ label: [`${LABEL}=${this.options.instanceName}`] }),
     );
-    const [containers, networks] = await Promise.all([
+    const [containers, networks, { Volumes: marks }] = await Promise.all([
       this.request<{ Labels: Record<string, string> }[]>(
         "GET",
         `/containers/json?all=1&filters=${filters}`,
       ),
       this.request<{ Labels: Record<string, string> }[]>("GET", `/networks?filters=${filters}`),
+      this.request<{ Volumes: { Labels: Record<string, string> }[] | null }>(
+        "GET",
+        `/volumes?filters=${filters}`,
+      ),
     ]);
+    const idsOf = (entries: { Labels: Record<string, string> }[]) =>
+      entries.flatMap((entry) => entry.Labels[SESSION_LABEL] ?? []);
+    const revoked = new Set(idsOf(marks ?? []));
     // A start that was cut short can leave a network without a container.
-    const sessionIds = new Set(
-      [...containers, ...networks].flatMap((entry) => entry.Labels[SESSION_LABEL] ?? []),
+    const sessionIds = new Set([...idsOf(containers), ...idsOf(networks), ...revoked]);
+    return Promise.all(
+      [...sessionIds].map(async (sessionId) => ({
+        ...(await this.inspect(sessionId)),
+        revoked: revoked.has(sessionId),
+      })),
     );
-    return Promise.all([...sessionIds].map((sessionId) => this.inspect(sessionId)));
   }
 
-  private async inspect(sessionId: string): Promise<BrowserInstance> {
+  private async inspect(sessionId: string): Promise<Omit<BrowserInstance, "revoked">> {
     const name = this.name(sessionId);
     const details = await this.request<ContainerDetails | undefined>(
       "GET",
@@ -224,6 +243,10 @@ export class DockerRunner implements BrowserRunner {
 
   private name(sessionId: string): string {
     return `steel-session-${this.options.instanceName}-${sessionId}`;
+  }
+
+  private revokedMark(sessionId: string): string {
+    return `${this.name(sessionId)}-revoked`;
   }
 
   private request<T>(

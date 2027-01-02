@@ -22,10 +22,12 @@ const docker = (...args: string[]) =>
   execFileSync("docker", args, { encoding: "utf8", stdio: "pipe" }).trim();
 const leftovers = () =>
   docker("ps", "-aq", "--filter", `label=dev.steel-browser.manager=${instanceName}`) +
-  docker("network", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`);
+  docker("network", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`) +
+  docker("volume", "ls", "-q", "--filter", `label=dev.steel-browser.manager=${instanceName}`);
 
 /** Needs Docker and the browser image. Run it with: npm run test:docker */
 describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
+  let runner: DockerRunner;
   let sessions: SessionManager;
   let app: Awaited<ReturnType<typeof buildApp>>;
   let base: string;
@@ -46,7 +48,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
 
   beforeAll(async () => {
     const config = loadConfig({ API_KEY: KEY });
-    const runner = new DockerRunner({
+    runner = new DockerRunner({
       socketPath: config.DOCKER_SOCKET,
       image,
       memoryMb: 1024,
@@ -158,7 +160,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     for (const browser of browsers) await browser.disconnect();
   });
 
-  it("gives an AI a browser and a live picture of it", { timeout: 60_000 }, async () => {
+  it("gives each conversation a browser that only it can use", { timeout: 90_000 }, async () => {
     const log = pino({ level: "silent" });
     const tools = await BrowserTools.create({
       sessions,
@@ -191,19 +193,42 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     };
 
     const opened = (await tool("open_browser", { url: "about:blank" })).content[0].text;
-    const id = /browser_id: (\S+)/.exec(opened)![1];
-    const frame = async () => (await tool("live_frame", { browser_id: id })).structuredContent;
+    const key = /browser_key: (\S+)/.exec(opened)![1]!;
+    const frame = async () => (await tool("live_frame", { browser_key: key })).structuredContent;
     expect(await frame()).toMatchObject({ status: "live", url: "about:blank" });
     expect((await frame()).image).toMatch(/^\/9j\//);
 
     // The live view follows the AI to another tab.
     const url = "http://localhost:3000/v1/health";
-    const acted = await tool("act", { browser_id: id, steps: [{ do: "new_tab", url }] });
+    const acted = await tool("act", { browser_key: key, steps: [{ do: "new_tab", url }] });
     expect(acted.isError, acted.content[0].text).toBeFalsy();
     await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBe(url);
 
-    await tool("close_browser", { browser_id: id });
-    expect(await frame()).toEqual({ status: "ended", reason: "released" });
+    // Another conversation has a browser of its own, and knows the ID of this one.
+    const owner = { ownerId: "local" };
+    const other = (await tool("open_browser", { url: "about:blank" })).content[0].text;
+    const otherKey = /browser_key: (\S+)/.exec(other)![1]!;
+    const session = sessions.findByKey(owner, key)!;
+    for (const name of ["read_page", "screenshot", "close_browser"]) {
+      expect((await tool(name, { browser_key: session.id })).isError, name).toBe(true);
+    }
+    const watched = await tool("live_frame", { browser_key: session.id });
+    expect(watched.structuredContent).toEqual({ status: "ended" });
+    const read = await tool("read_page", { browser_key: otherKey, as: "tabs" });
+    expect(read.content[0].text).toContain("about:blank");
+    expect(read.content[0].text).not.toContain(url);
+    expect((await frame()).status).toBe("live");
+
+    // A revoked key stays revoked for a manager that starts after a crash.
+    await call("POST", `/v1/sessions/${session.id}/revoke`);
+    expect(await frame()).toEqual({ status: "ended", reason: "revoked" });
+    const restarted = new SessionManager(runner, loadConfig({ API_KEY: KEY }), log);
+    await restarted.sweep();
+    expect(() => restarted.byKey(owner, key)).toThrow(/turned off/);
+    expect(restarted.byKey(owner, otherKey).status).toBe("live");
+
+    await tool("close_browser", { browser_key: otherKey });
+    await call("POST", `/v1/sessions/${session.id}/release`);
     tools.close();
     await server.close();
   });

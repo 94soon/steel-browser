@@ -1,12 +1,18 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
-import type { Principal } from "./auth.js";
+import type { Actor, Principal } from "./auth.js";
 import { safeEqual } from "./auth.js";
 import type { Config } from "./config.js";
 import { ApiError, notFound } from "./errors.js";
 import type { BrowserEndpoints, BrowserInstance, BrowserRunner } from "./runners/runner.js";
+import {
+  MemorySessionStore,
+  type EndReason,
+  type SessionRecord,
+  type SessionStore,
+} from "./session-store.js";
 import {
   chromeId,
   createWorkerSession,
@@ -22,26 +28,7 @@ const SWEEP_INTERVAL_MS = 5000;
 const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
 
-type EndReason =
-  | "released"
-  | "timeout"
-  | "manager_shutdown"
-  | "start_failed"
-  | "browser_exited"
-  | "unresponsive";
-
-export interface Session {
-  id: string;
-  ownerId: string;
-  /** Lets the live view and CDP links of this one session work without the API key. */
-  linkToken: string;
-  /** "idle" while the browser starts, as in the steel-browser API. */
-  status: "idle" | "live" | "released" | "failed";
-  createdAt: number;
-  expiresAt: number;
-  endedAt?: number;
-  endReason?: EndReason;
-  error?: string;
+interface Connection {
   endpoints?: BrowserEndpoints;
   details?: WorkerSession;
   chromeId?: string;
@@ -49,8 +36,6 @@ export interface Session {
   timer?: NodeJS.Timeout;
   /** Set while the browser is being removed. */
   stopping?: Promise<void>;
-  /** True once the browser is gone. Until then the session counts toward the limit. */
-  stopped: boolean;
 }
 
 const unsupported = (message: string) => z.literal(false, { error: message }).optional();
@@ -65,8 +50,14 @@ const createSchema = z.looseObject({
 
 export type SessionManagerConfig = Pick<
   Config,
-  "PUBLIC_URL" | "MAX_SESSIONS" | "SESSION_TIMEOUT_MS" | "MAX_SESSION_TIMEOUT_MS"
+  | "PUBLIC_URL"
+  | "MAX_SESSIONS"
+  | "SESSION_TIMEOUT_MS"
+  | "MAX_SESSION_TIMEOUT_MS"
+  | "IDLE_TIMEOUT_MS"
 >;
+
+const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -75,7 +66,8 @@ function withApiToken(endpoints: BrowserEndpoints, token: string): BrowserEndpoi
 }
 
 export class SessionManager {
-  private readonly sessions = new Map<string, Session>();
+  /** What belongs to this process and can't be stored, by session ID. */
+  private readonly connections = new Map<string, Connection>();
   private sweepTimer?: NodeJS.Timeout;
   private sweeping?: Promise<void>;
   private closing = false;
@@ -84,7 +76,12 @@ export class SessionManager {
     private readonly runner: BrowserRunner,
     private readonly config: SessionManagerConfig,
     private readonly log: FastifyBaseLogger,
+    private readonly store: SessionStore = new MemorySessionStore(),
   ) {}
+
+  get idleTimeoutMs(): number {
+    return this.config.IDLE_TIMEOUT_MS;
+  }
 
   get maxSessions(): number {
     return this.config.MAX_SESSIONS;
@@ -108,13 +105,32 @@ export class SessionManager {
     clearTimeout(this.sweepTimer);
     await this.sweeping?.catch(() => {});
     await Promise.all(
-      [...this.sessions.values()].map((session) =>
-        this.end(session, "released", "manager_shutdown"),
-      ),
+      this.store
+        .list()
+        .map((session) => this.end(session, { status: "released", reason: "manager_shutdown" })),
     );
   }
 
-  async create(principal: Principal, body: unknown): Promise<Session> {
+  /**
+   * Opens a browser for an AI. The key is not kept, so this is the only time it can be given out.
+   * It separates one person's conversations. What separates people is the principal.
+   */
+  async createForAi(
+    principal: Principal,
+    body: unknown,
+    by: Actor,
+  ): Promise<{ session: SessionRecord; controlKey: string }> {
+    const controlKey = `bk_${randomBytes(18).toString("base64url")}`;
+    const session = await this.create(principal, body, by, hashKey(controlKey));
+    return { session, controlKey };
+  }
+
+  async create(
+    principal: Principal,
+    body: unknown,
+    by: Actor,
+    controlKeyHash?: string,
+  ): Promise<SessionRecord> {
     const parsed = createSchema.safeParse(body ?? {});
     if (!parsed.success) {
       const issue = parsed.error.issues[0]!;
@@ -129,41 +145,48 @@ export class SessionManager {
       throw new ApiError(503, "shutting_down", "The manager is shutting down.");
     }
     const id = sessionId?.toLowerCase() ?? randomUUID();
-    if (this.sessions.has(id)) {
+    if (this.store.get(id)) {
       throw new ApiError(409, "session_exists", "A session with this ID already exists.");
     }
     // No await between this check and the insert below, so parallel requests can't pass it.
-    const active = [...this.sessions.values()].filter((session) => !session.stopped).length;
-    if (active >= this.config.MAX_SESSIONS) {
+    const active = this.store.list().filter((session) => !session.stopped);
+    if (active.length >= this.config.MAX_SESSIONS) {
+      const closing = Math.min(...active.map((session) => this.closesAt(session)));
+      const time = new Date(Math.max(closing, Date.now())).toISOString();
       throw new ApiError(
         429,
         "session_limit_reached",
-        `All ${this.config.MAX_SESSIONS} browser sessions are in use. Release one, or raise MAX_SESSIONS.`,
+        `All ${this.config.MAX_SESSIONS} browsers are in use. The next one closes by itself at ${time}, or later if it is used until then.`,
       );
     }
 
     const now = Date.now();
-    const session: Session = {
+    const session: SessionRecord = {
       id,
       ownerId: principal.ownerId,
       linkToken: randomBytes(24).toString("base64url"),
+      controlKeyHash,
       status: "idle",
       createdAt: now,
       expiresAt: now + timeout,
-      failedChecks: 0,
+      openedBy: by,
+      lastUsedAt: now,
+      lastUsedBy: by,
       stopped: false,
     };
-    this.sessions.set(id, session);
+    const connection: Connection = { failedChecks: 0 };
+    this.connections.set(id, connection);
+    this.store.save(session);
     try {
-      await this.launch(session, options);
+      await this.launch(session, connection, options);
     } catch (error) {
       if (session.status === "idle") {
         session.error = message(error);
         this.log.error({ err: error, sessionId: id }, "Session failed to start");
-        await this.end(session, "failed", "start_failed");
+        await this.end(session, { status: "failed", reason: "start_failed" });
       } else {
         // Ended while it was starting, and that stop may have run before the browser existed.
-        await session.stopping;
+        await connection.stopping;
         await this.stopBrowser(session);
       }
       if (error instanceof ApiError) throw error;
@@ -175,63 +198,121 @@ export class SessionManager {
     return session;
   }
 
-  list(principal: Principal): Session[] {
-    return [...this.sessions.values()]
+  list(principal: Principal): SessionRecord[] {
+    return this.store
+      .list()
       .filter((session) => session.ownerId === principal.ownerId)
       .sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  get(principal: Principal, id: string): Session {
-    const session = this.sessions.get(id.toLowerCase());
+  get(principal: Principal, id: string): SessionRecord {
+    const session = this.store.get(id.toLowerCase());
     // Someone else's session looks the same as one that doesn't exist.
     if (!session || session.ownerId !== principal.ownerId) throw notFound();
     return session;
   }
 
-  /** The browser behind an ID, for a caller who may use it. */
-  liveEndpoints(session: Session): BrowserEndpoints {
-    if (session.status === "live" && session.endpoints) return session.endpoints;
+  /** The session a key was given out for, also when the key no longer gives access. */
+  findByKey(principal: Principal, key: string): SessionRecord | undefined {
+    const hash = hashKey(key);
+    return this.list(principal).find((session) => session.controlKeyHash === hash);
+  }
+
+  /** The session an AI may use with this key. Check again for every call. */
+  byKey(principal: Principal, key: string): SessionRecord {
+    const session = this.findByKey(principal, key);
+    if (!session) throw notFound();
+    if (session.controlRevokedAt) {
+      throw new ApiError(403, "access_revoked", "The user turned off your access to this browser.");
+    }
+    return session;
+  }
+
+  /** Takes the browser away from the AI that opened it. It stays open for the person. */
+  async revokeControl(session: SessionRecord): Promise<void> {
+    if (!session.controlKeyHash) {
+      throw new ApiError(409, "no_ai_access", "No AI has access to this browser.");
+    }
+    if (!session.controlRevokedAt) {
+      session.controlRevokedAt = Date.now();
+      this.store.save(session);
+      this.log.info({ sessionId: session.id }, "AI access revoked");
+    }
+    // Also when it was revoked before, in case this failed then.
+    if (!session.endedAt) await this.runner.markRevoked(session.id);
+  }
+
+  /** Notes that someone uses the browser, which keeps it from closing early. */
+  touch(session: SessionRecord, by: Actor): void {
+    if (session.endedAt) return;
+    session.lastUsedAt = Date.now();
+    session.lastUsedBy = by;
+    this.store.save(session);
+  }
+
+  /** When the session ends if nobody uses it from now on. */
+  private closesAt(session: SessionRecord): number {
+    return (
+      session.endedAt ??
+      Math.min(session.expiresAt, session.lastUsedAt + this.config.IDLE_TIMEOUT_MS)
+    );
+  }
+
+  /** The browser behind a session, for a caller who may use it. */
+  liveEndpoints(session: SessionRecord): BrowserEndpoints {
+    const endpoints = this.connections.get(session.id)?.endpoints;
+    if (session.status === "live" && endpoints) return endpoints;
     throw session.status === "idle"
       ? new ApiError(409, "session_starting", "The session is still starting.")
       : new ApiError(410, "session_ended", `The session has ended (${session.endReason}).`);
   }
 
-  byLink(id: string, token: string): Session {
-    const session = this.sessions.get(id);
+  byLink(id: string, token: string): SessionRecord {
+    const session = this.store.get(id);
     if (!session || !safeEqual(session.linkToken, token)) throw notFound();
     return session;
   }
 
-  async release(principal: Principal, id: string): Promise<Session> {
-    const session = this.get(principal, id);
-    await this.end(session, "released", "released");
-    return session;
+  release(session: SessionRecord, by: Actor): Promise<void> {
+    return this.end(session, { status: "released", reason: "released", by });
   }
 
-  async releaseAll(principal: Principal): Promise<Session[]> {
+  async releaseAll(principal: Principal, by: Actor): Promise<SessionRecord[]> {
     const active = this.list(principal).filter((session) => !session.endedAt);
-    await Promise.all(active.map((session) => this.end(session, "released", "released")));
+    await Promise.all(active.map((session) => this.release(session, by)));
     return active;
   }
 
-  describe(session: Session) {
+  /** For the person's side only. An AI gets neither the links nor the IDs of other sessions. */
+  describe(session: SessionRecord) {
     return {
-      ...session.details,
+      ...this.connections.get(session.id)?.details,
       id: session.id,
       status: session.status,
       createdAt: new Date(session.createdAt).toISOString(),
       expiresAt: new Date(session.expiresAt).toISOString(),
       timeout: session.expiresAt - session.createdAt,
+      closesAt: new Date(this.closesAt(session)).toISOString(),
+      idleTimeout: this.config.IDLE_TIMEOUT_MS,
+      aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
+      openedBy: session.openedBy,
+      lastUsedAt: new Date(session.lastUsedAt).toISOString(),
+      lastUsedBy: session.lastUsedBy,
       duration: (session.endedAt ?? Date.now()) - session.createdAt,
       ...(session.endedAt && {
         endedAt: new Date(session.endedAt).toISOString(),
+        endedBy: session.endedBy,
         endReason: session.endReason,
         error: session.error,
       }),
     };
   }
 
-  private async launch(session: Session, options: Record<string, unknown>): Promise<void> {
+  private async launch(
+    session: SessionRecord,
+    connection: Connection,
+    options: Record<string, unknown>,
+  ): Promise<void> {
     const publicUrl = new URL(this.config.PUBLIC_URL);
     // steel-browser builds every link it returns from DOMAIN, so this makes the links in its
     // answers and in the live view page lead back through the manager.
@@ -240,7 +321,7 @@ export class SessionManager {
     }`;
     // Pages in the browser can reach steel-browser on localhost, but can't know this.
     const apiToken = randomBytes(24).toString("base64url");
-    const endpoints = await this.runner.start({
+    const started = await this.runner.start({
       sessionId: session.id,
       env: {
         DOMAIN: domain,
@@ -252,24 +333,28 @@ export class SessionManager {
       metadata: {
         ownerId: session.ownerId,
         linkToken: session.linkToken,
+        ...(session.controlKeyHash && { controlKeyHash: session.controlKeyHash }),
+        openedBy: JSON.stringify(session.openedBy),
         apiToken,
         createdAt: String(session.createdAt),
         expiresAt: String(session.expiresAt),
       },
     });
-    session.endpoints = withApiToken(endpoints, apiToken);
-    await this.waitUntilReady(session, session.endpoints);
-    session.details = await createWorkerSession(session.endpoints, {
+    const endpoints = withApiToken(started, apiToken);
+    connection.endpoints = endpoints;
+    await this.waitUntilReady(session, endpoints);
+    connection.details = await createWorkerSession(endpoints, {
       ...options,
       sessionId: session.id,
     });
-    session.chromeId = await chromeId(session.endpoints);
+    connection.chromeId = await chromeId(endpoints);
     this.assertStarting(session);
     session.status = "live";
-    this.scheduleTimeout(session);
+    this.touch(session, session.openedBy);
+    this.scheduleTimeout(session, connection);
   }
 
-  private async waitUntilReady(session: Session, endpoints: BrowserEndpoints): Promise<void> {
+  private async waitUntilReady(session: SessionRecord, endpoints: BrowserEndpoints): Promise<void> {
     const deadline = Date.now() + START_TIMEOUT_MS;
     for (let attempt = 1; ; attempt++) {
       this.assertStarting(session);
@@ -286,48 +371,61 @@ export class SessionManager {
     }
   }
 
-  private assertStarting(session: Session): void {
+  private assertStarting(session: SessionRecord): void {
     if (session.status !== "idle") throw new Error("The session ended while it was starting");
   }
 
-  private scheduleTimeout(session: Session): void {
-    session.timer = setTimeout(
-      () => void this.end(session, "released", "timeout"),
+  private scheduleTimeout(session: SessionRecord, connection: Connection): void {
+    connection.timer = setTimeout(
+      () => void this.end(session, { status: "released", reason: "timeout" }),
       Math.max(0, session.expiresAt - Date.now()),
     );
   }
 
   /** Ends a session once, whoever asks first. Resolves when its browser is gone. */
-  private end(session: Session, status: "released" | "failed", reason: EndReason): Promise<void> {
+  private end(
+    session: SessionRecord,
+    { status, reason, by }: { status: "released" | "failed"; reason: EndReason; by?: Actor },
+  ): Promise<void> {
+    const connection = this.connections.get(session.id);
     if (!session.endedAt) {
-      clearTimeout(session.timer);
+      clearTimeout(connection?.timer);
       session.status = status;
       session.endReason = reason;
+      session.endedBy = by;
       session.endedAt = Date.now();
-      this.log.info({ sessionId: session.id, reason, error: session.error }, "Session ended");
-      session.stopping = this.stopBrowser(session);
+      this.store.save(session);
+      this.log.info({ sessionId: session.id, reason, by, error: session.error }, "Session ended");
+      const stopping = this.stopBrowser(session);
+      if (connection) connection.stopping = stopping;
     }
-    return session.stopping ?? Promise.resolve();
+    return connection?.stopping ?? Promise.resolve();
   }
 
-  private async stopBrowser(session: Session): Promise<void> {
+  private async stopBrowser(session: SessionRecord): Promise<void> {
+    const connection = this.connections.get(session.id);
     try {
       await this.runner.stop(session.id);
       session.stopped = true;
+      this.store.save(session);
       this.forgetOldSessions();
     } catch (error) {
       // The sweep tries again.
       this.log.error({ err: error, sessionId: session.id }, "Could not remove a browser");
     } finally {
-      session.stopping = undefined;
+      if (connection) connection.stopping = undefined;
     }
   }
 
   private forgetOldSessions(): void {
-    const ended = [...this.sessions.values()]
+    const ended = this.store
+      .list()
       .filter((session) => session.stopped)
       .sort((a, b) => b.endedAt! - a.endedAt!);
-    for (const session of ended.slice(ENDED_SESSIONS_KEPT)) this.sessions.delete(session.id);
+    for (const { id } of ended.slice(ENDED_SESSIONS_KEPT)) {
+      this.store.delete(id);
+      this.connections.delete(id);
+    }
   }
 
   /** Compares what should be running with what is, and cleans up the difference. */
@@ -338,7 +436,7 @@ export class SessionManager {
 
   private async runSweep(): Promise<void> {
     // Taken before the list, so a session that goes live meanwhile isn't mistaken for a lost one.
-    const live = [...this.sessions.values()].filter((session) => session.status === "live");
+    const live = this.store.list().filter((session) => session.status === "live");
     const instances = new Map(
       (await this.runner.list()).map((instance) => [instance.sessionId, instance]),
     );
@@ -348,23 +446,32 @@ export class SessionManager {
     ]);
   }
 
-  private async check(session: Session, instance: BrowserInstance | undefined): Promise<void> {
-    if (Date.now() >= session.expiresAt) {
+  private async check(
+    session: SessionRecord,
+    instance: BrowserInstance | undefined,
+  ): Promise<void> {
+    const now = Date.now();
+    if (now >= session.expiresAt) {
       // Timers stand still while a laptop sleeps.
-      return this.end(session, "released", "timeout");
+      return this.end(session, { status: "released", reason: "timeout" });
+    }
+    if (now >= this.closesAt(session)) {
+      return this.end(session, { status: "released", reason: "idle" });
     }
     if (!instance?.endpoints) {
       return this.fail(session, "browser_exited", instance?.exit ?? "The browser is gone");
     }
+    const connection = this.connections.get(session.id);
+    if (!connection) return;
     try {
       const current = await chromeId(instance.endpoints);
-      session.failedChecks = 0;
-      if (current !== session.chromeId) {
+      connection.failedChecks = 0;
+      if (current !== connection.chromeId) {
         return this.fail(session, "browser_exited", "Chrome was closed or crashed");
       }
     } catch (error) {
-      session.failedChecks += 1;
-      if (session.failedChecks >= MAX_FAILED_CHECKS) {
+      connection.failedChecks += 1;
+      if (connection.failedChecks >= MAX_FAILED_CHECKS) {
         return this.fail(
           session,
           "unresponsive",
@@ -374,13 +481,13 @@ export class SessionManager {
     }
   }
 
-  private fail(session: Session, reason: EndReason, error: string): Promise<void> {
+  private fail(session: SessionRecord, reason: EndReason, error: string): Promise<void> {
     if (!session.endedAt) session.error = error;
-    return this.end(session, "failed", reason);
+    return this.end(session, { status: "failed", reason });
   }
 
   private async reconcile(instance: BrowserInstance): Promise<void> {
-    const session = this.sessions.get(instance.sessionId);
+    const session = this.store.get(instance.sessionId);
     if (!session) {
       const adopted = await this.adopt(instance);
       if (adopted) return;
@@ -388,14 +495,14 @@ export class SessionManager {
       await this.runner
         .stop(instance.sessionId)
         .catch((error) => this.log.error({ err: error }, "Could not remove a leftover browser"));
-    } else if (session.endedAt && !session.stopping) {
+    } else if (session.endedAt && !this.connections.get(session.id)?.stopping) {
       await this.stopBrowser(session);
     }
   }
 
   private async adopt(instance: BrowserInstance): Promise<boolean> {
     const { sessionId, metadata } = instance;
-    const { ownerId, linkToken, apiToken } = metadata;
+    const { ownerId, linkToken, controlKeyHash, apiToken } = metadata;
     const createdAt = Number(metadata.createdAt);
     const expiresAt = Number(metadata.expiresAt);
     if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
@@ -404,21 +511,31 @@ export class SessionManager {
     try {
       const details = await currentWorkerSession(endpoints);
       if (details.id !== sessionId || details.status !== "live") return false;
-      const session: Session = {
+      const openedBy: Actor = JSON.parse(metadata.openedBy ?? '{"via":"api"}');
+      const session: SessionRecord = {
         id: sessionId,
         ownerId,
         linkToken,
+        controlKeyHash,
+        ...(instance.revoked && { controlRevokedAt: Date.now() }),
         status: "live",
         createdAt,
         expiresAt,
+        openedBy,
+        // When it was really used last is not known any more.
+        lastUsedAt: Date.now(),
+        lastUsedBy: openedBy,
+        stopped: false,
+      };
+      const connection: Connection = {
         endpoints,
         details,
         chromeId: await chromeId(endpoints),
         failedChecks: 0,
-        stopped: false,
       };
-      this.sessions.set(sessionId, session);
-      this.scheduleTimeout(session);
+      this.connections.set(sessionId, connection);
+      this.store.save(session);
+      this.scheduleTimeout(session, connection);
       this.log.info({ sessionId }, "Picked up a running session");
       return true;
     } catch (error) {

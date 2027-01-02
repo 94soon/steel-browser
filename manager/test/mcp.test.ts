@@ -116,8 +116,9 @@ async function tool(name: string, args: object, token?: string) {
 
 async function openBrowser() {
   const { text } = await tool("open_browser", {});
-  const id = /browser_id: (\S+)/.exec(text)![1]!;
-  return { id, browser: runner.browsers.get(id)! };
+  const key = /browser_key: (\S+)/.exec(text)![1]!;
+  const { id } = sessions.findByKey({ ownerId: "alice" }, key)!;
+  return { key, id, browser: runner.browsers.get(id)! };
 }
 
 async function register(redirectUri = CALLBACK, name = "Claude") {
@@ -174,10 +175,10 @@ describe("what is open to the internet", () => {
   });
 
   it("never gives a session link to the AI", async () => {
-    const { id } = await openBrowser();
+    const { key, id } = await openBrowser();
     const { linkToken } = sessions.get({ ownerId: "alice" }, id);
-    for (const name of ["open_browser", "show_browser", "list_browsers"]) {
-      expect((await tool(name, { browser_id: id })).text).not.toContain(linkToken);
+    for (const name of ["open_browser", "show_browser"]) {
+      expect((await tool(name, { browser_key: key })).text).not.toContain(linkToken);
     }
   });
 
@@ -202,7 +203,9 @@ describe("sign-in", () => {
   it("gives tokens that act as the person who approved", async () => {
     const { access } = await signIn(OTHER_KEY);
     await tool("open_browser", {}, access);
-    expect(sessions.list({ ownerId: "bob" })).toHaveLength(1);
+    const [session, ...others] = sessions.list({ ownerId: "bob" });
+    expect(session!.openedBy).toEqual({ via: "mcp", app: "Claude" });
+    expect(others).toEqual([]);
     expect(sessions.list({ ownerId: "alice" })).toHaveLength(0);
   });
 
@@ -337,9 +340,9 @@ describe("tools", () => {
 
   it("keeps scripts off unless they are turned on", async () => {
     expect(await names()).not.toContain("run_script");
-    const { id, browser } = await openBrowser();
+    const { key, browser } = await openBrowser();
     const refused = await tool("act", {
-      browser_id: id,
+      browser_key: key,
       steps: [{ do: "eval", script: "document.cookie" }],
     });
     expect(refused.isError).toBe(true);
@@ -350,14 +353,14 @@ describe("tools", () => {
   });
 
   it("does not reach another person's browser", async () => {
-    const { id, browser } = await openBrowser();
+    const { key, id, browser } = await openBrowser();
     for (const [name, args] of [
       ["read_page", {}],
       ["act", { steps: [{ do: "reload" }] }],
       ["close_browser", {}],
       ["live_frame", {}],
     ] as const) {
-      const result = await tool(name, { browser_id: id, ...args }, OTHER_KEY);
+      const result = await tool(name, { browser_key: key, ...args }, OTHER_KEY);
       expect(result.isError || result.structuredContent.status === "ended", name).toBe(true);
     }
     expect(browser.requests).toHaveLength(0);
@@ -365,10 +368,10 @@ describe("tools", () => {
   });
 
   it("sends the steps with the after value, and asks for the changes", async () => {
-    const { id, browser } = await openBrowser();
+    const { key, browser } = await openBrowser();
     browser.answer = execution({ next: "op_2" });
     const { text } = await tool("act", {
-      browser_id: id,
+      browser_key: key,
       after: "op_1",
       steps: [
         { do: "fill", target: "e1", value: "x" },
@@ -387,7 +390,7 @@ describe("tools", () => {
   });
 
   it("presses Enter where the focus is when typing replaced the field", async () => {
-    const { id, browser } = await openBrowser();
+    const { key, browser } = await openBrowser();
     const typed = { command: "fill", ok: true, effect: "applied" };
     const stale = { code: "stale_ref", reason: "detached", message: "Ref e1 is gone." };
     const page = { tab: "t2", url: "https://example.com/", title: "" };
@@ -406,7 +409,7 @@ describe("tools", () => {
       { do: "press", key: "Enter", target: pressed },
       { do: "wait", ms: 1 },
     ];
-    const result = await tool("act", { browser_id: id, steps: steps("e1") });
+    const result = await tool("act", { browser_key: key, steps: steps("e1") });
     expect(result.isError).toBeFalsy();
     expect(result.text).toContain("Results");
     expect(JSON.parse(browser.requests[1]!.body)).toEqual({
@@ -421,31 +424,31 @@ describe("tools", () => {
     // A key meant for another element that is gone must not go anywhere else.
     calls = 0;
     browser.requests.length = 0;
-    expect((await tool("act", { browser_id: id, steps: steps("e2") })).isError).toBe(true);
+    expect((await tool("act", { browser_key: key, steps: steps("e2") })).isError).toBe(true);
     expect(browser.requests).toHaveLength(1);
   });
 
   it("waits for steps that take long", async () => {
-    const { id, browser } = await openBrowser();
+    const { key, browser } = await openBrowser();
     browser.answer = (url: string) =>
       execution({ state: url.includes("/executions/x-1") ? "completed" : "running", next: "op_9" });
-    const { text } = await tool("act", { browser_id: id, steps: [{ do: "reload" }] });
+    const { text } = await tool("act", { browser_key: key, steps: [{ do: "reload" }] });
     expect(text).not.toContain("still running");
     expect(browser.requests.map(({ method }) => method)).toEqual(["POST", "GET"]);
   });
 
   it("says what to do when a browser has ended or none is free", async () => {
-    const { id } = await openBrowser();
-    await tool("close_browser", { browser_id: id });
-    const ended = await tool("read_page", { browser_id: id });
+    const { key } = await openBrowser();
+    await tool("close_browser", { browser_key: key });
+    const ended = await tool("read_page", { browser_key: key });
     expect(ended.isError).toBe(true);
     expect(ended.text).toContain("Call open_browser");
-    expect((await tool("live_frame", { browser_id: id })).structuredContent).toEqual({
+    expect((await tool("live_frame", { browser_key: key })).structuredContent).toEqual({
       status: "ended",
       reason: "released",
     });
     for (let i = 0; i < 3; i++) await openBrowser();
-    expect((await tool("open_browser", {})).text).toContain("list_browsers");
+    expect((await tool("open_browser", {})).text).toContain("closes by itself at");
   });
 
   it("links the live view, which loads nothing from other sites", async () => {

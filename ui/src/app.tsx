@@ -28,12 +28,14 @@ function SessionView({
   side,
   replayOpen,
   onErrorsChange,
+  onChanged,
 }: {
   session: Session;
   page: OpenPage | undefined;
   side: Side;
   replayOpen: boolean;
   onErrorsChange: (hasErrors: boolean) => void;
+  onChanged: () => void;
 }) {
   switch (sessionPhase(session)) {
     case "starting":
@@ -46,7 +48,7 @@ function SessionView({
             {session.error && <code className="ended-error">{session.error}</code>}
           </Notice>
           <div className="ended-details">
-            <Details session={session} />
+            <Details session={session} onChanged={onChanged} />
           </div>
         </div>
       );
@@ -58,6 +60,7 @@ function SessionView({
             side={side}
             origin={page && URL.canParse(page.url) ? new URL(page.url).origin : undefined}
             onErrorsChange={onErrorsChange}
+            onChanged={onChanged}
           />
           <Stage session={session} replayOpen={replayOpen} />
         </div>
@@ -168,6 +171,7 @@ export function App() {
               side={side}
               replayOpen={replayOpen}
               onErrorsChange={setHasErrors}
+              onChanged={refresh}
             />
           ) : status === "offline" ? (
             <Notice title="Can't reach the server">

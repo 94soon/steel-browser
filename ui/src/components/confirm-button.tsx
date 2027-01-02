@@ -1,25 +1,37 @@
-import { useRef, useState } from "react";
-import { releaseSession } from "../api";
+import { useId, useRef, useState } from "react";
 import { formatError } from "../format";
 
-export function ReleaseButton({
-  sessionId,
-  onReleased,
+/** A button for something that can't be undone, which asks first. */
+export function ConfirmButton({
+  label,
+  pendingLabel,
+  description,
+  className,
+  buttonLabel = label,
+  onConfirm,
+  onDone,
 }: {
-  sessionId: string;
-  onReleased: () => void;
+  label: string;
+  pendingLabel: string;
+  description: string;
+  className: string;
+  /** What the button itself says, when that is shorter than the dialog's title. */
+  buttonLabel?: string;
+  onConfirm: () => Promise<unknown>;
+  onDone: () => void;
 }) {
+  const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const release = async () => {
+  const confirm = async () => {
     setPending(true);
     setError(null);
     try {
-      await releaseSession(sessionId);
+      await onConfirm();
       dialog.current?.close();
-      onReleased();
+      onDone();
     } catch (cause) {
       setError(formatError(cause));
     } finally {
@@ -31,27 +43,28 @@ export function ReleaseButton({
     <>
       <button
         type="button"
-        className="pill-button"
+        className={className}
         data-variant="danger"
         aria-haspopup="dialog"
+        aria-label={label}
         onClick={() => dialog.current?.showModal()}
       >
-        Release session
+        {buttonLabel}
       </button>
       <dialog
         ref={dialog}
         className="dialog"
         data-size="small"
-        aria-labelledby="release-title"
-        aria-describedby="release-description"
+        aria-labelledby={`${id}-title`}
+        aria-describedby={`${id}-description`}
         onClose={() => setError(null)}
       >
         <div className="dialog-head">
-          <h2 id="release-title" className="dialog-title">
-            Release session
+          <h2 id={`${id}-title`} className="dialog-title">
+            {label}
           </h2>
-          <p id="release-description" className="dialog-description">
-            This closes the browser and deletes its sign-ins, logs and replay. This can't be undone.
+          <p id={`${id}-description`} className="dialog-description">
+            {description}
           </p>
           {error && (
             <p className="dialog-error" role="alert">
@@ -73,9 +86,9 @@ export function ReleaseButton({
             className="button"
             data-variant="danger"
             disabled={pending}
-            onClick={() => void release()}
+            onClick={() => void confirm()}
           >
-            {pending ? "Releasing…" : "Release session"}
+            {pending ? pendingLabel : label}
           </button>
         </div>
       </dialog>

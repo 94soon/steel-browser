@@ -1,4 +1,4 @@
-import { ApiError, type Session } from "./api";
+import { ApiError, type Actor, type Session } from "./api";
 
 export type Tone = "neutral" | "red" | "yellow" | "blue";
 
@@ -158,8 +158,8 @@ export function sessionPhase(session: Session): SessionPhase {
   return session.debugUrl ? "live" : "starting";
 }
 
-export function formatRemaining(expiresAt: string): string {
-  const minutes = Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 60_000));
+export function formatRemaining(closesAt: string): string {
+  const minutes = Math.max(0, Math.ceil((Date.parse(closesAt) - Date.now()) / 60_000));
   if (minutes < 60) return `${minutes} min left`;
   const rest = minutes % 60;
   return `${Math.floor(minutes / 60)} hr${rest > 0 ? ` ${rest} min` : ""} left`;
@@ -168,6 +168,7 @@ export function formatRemaining(expiresAt: string): string {
 const endReasons: Record<string, string> = {
   released: "Released",
   timeout: "Timed out",
+  idle: "Closed after no use",
   manager_shutdown: "Server shut down",
   start_failed: "Failed to start",
   browser_exited: "Browser closed or crashed",
@@ -176,6 +177,11 @@ const endReasons: Record<string, string> = {
 
 export function formatEndReason(session: Session): string {
   return endReasons[session.endReason ?? ""] ?? "Ended";
+}
+
+export function formatActor({ via, app }: Actor): string {
+  if (via === "mcp") return app ?? "AI app";
+  return via === "api" ? "Dashboard or API" : "Live view or session link";
 }
 
 const errorMessages: Record<string, string> = {

@@ -120,6 +120,8 @@
           alt: "What the browser shows now",
           gone: "This browser has ended.",
           timeout: "This browser ended because its time ran out.",
+          idle: "This browser closed because it wasn't used for a while.",
+          revoked: "Access to this browser was turned off in the dashboard.",
           crashed: "This browser closed unexpectedly.",
           failed: "The browser did not open.",
           noFrames: "Can't get the live picture. Trying again…",
@@ -134,6 +136,8 @@
           alt: "지금 브라우저 화면",
           gone: "종료된 브라우저예요.",
           timeout: "시간이 다 되어 종료된 브라우저예요.",
+          idle: "한동안 쓰지 않아서 닫힌 브라우저예요.",
+          revoked: "관리 화면에서 이 브라우저의 접근을 끊었어요.",
           crashed: "브라우저가 예기치 않게 닫혔어요.",
           failed: "브라우저를 열지 못했어요.",
           noFrames: "실시간 화면을 가져올 수 없어요. 다시 시도하고 있어요…",
@@ -141,6 +145,8 @@
       };
       const REASONS = {
         timeout: "timeout",
+        idle: "idle",
+        revoked: "revoked",
         browser_exited: "crashed",
         unresponsive: "crashed",
         start_failed: "failed",
@@ -156,7 +162,7 @@
         { availableDisplayModes: ["inline", "fullscreen"] },
       );
       let text = TEXT.en;
-      let browserId;
+      let browserKey;
       let state = "connecting";
       let message = "connecting";
       let inView = true;
@@ -221,7 +227,7 @@
           try {
             const result = await app.callServerTool({
               name: "live_frame",
-              arguments: { browser_id: browserId, version },
+              arguments: { browser_key: browserKey, version },
             });
             const next = result.structuredContent;
             if (result.isError || !next) throw new Error("No picture");
@@ -252,14 +258,16 @@
 
       app.ontoolresult = ({ content, isError }) => {
         const first = content?.find(({ type }) => type === "text")?.text ?? "";
-        const id = /^browser_id: ([0-9a-f-]{36})$/m.exec(first)?.[1];
-        if (isError || !id) return end("start_failed");
-        if (browserId) return;
-        browserId = id;
+        const key = /^browser_key: (\S+)$/m.exec(first)?.[1];
+        if (isError) return end("start_failed");
+        // A chat from before browsers had keys. Its browser is long gone.
+        if (!key) return end();
+        if (browserKey) return;
+        browserKey = key;
         follow();
       };
       app.ontoolcancelled = () => {
-        if (!browserId) end("start_failed");
+        if (!browserKey) end("start_failed");
       };
       app.onhostcontextchanged = applyContext;
       app.onteardown = async () => {

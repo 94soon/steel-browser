@@ -4,6 +4,15 @@ import type { IncomingHttpHeaders } from "node:http";
 /** Who is calling. Every session belongs to one owner, and only that owner can reach it. */
 export interface Principal {
   ownerId: string;
+  /** The name of the app that signed in, as the app itself gave it. */
+  app?: string;
+}
+
+/** Who did something, as far as the server can tell. Kept for the record, never checked. */
+export interface Actor {
+  /** An AI app, the dashboard or a program with the API key, or a session link. */
+  via: "mcp" | "api" | "link";
+  app?: string;
 }
 
 /** Turns a request into a caller. Another sign-in method is added by implementing this. */
