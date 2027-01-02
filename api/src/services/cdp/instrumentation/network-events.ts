@@ -28,11 +28,14 @@ export function attachNetworkEvents(
 ): void {
   const logBodies = options?.dangerouslyLogRequestDetails === true;
 
-  // Track request metadata by requestId for use in loadingFailed (url) and loadingFinished (mimeType)
-  const requestMeta = new Map<string, { url: string; mimeType?: string }>();
+  // Track request metadata by requestId for use in loadingFailed (url, method) and loadingFinished (mimeType)
+  const requestMeta = new Map<string, { url: string; method: string; mimeType?: string }>();
 
   session.on("Network.requestWillBeSent", (event: Protocol.Network.RequestWillBeSentEvent) => {
-    requestMeta.set(event.requestId, { url: event.request.url });
+    requestMeta.set(event.requestId, {
+      url: event.request.url,
+      method: event.request.method,
+    });
 
     logger.record({
       type: BrowserEventType.Request,
@@ -60,11 +63,13 @@ export function attachNetworkEvents(
     const responseData: {
       status: number;
       url: string;
+      method?: string;
       mimeType?: string;
       headers?: Record<string, string>;
     } = {
       status: event.response.status,
       url: event.response.url,
+      method: meta?.method,
       mimeType: event.response.mimeType,
     };
 
@@ -115,7 +120,8 @@ export function attachNetworkEvents(
   });
 
   session.on("Network.loadingFailed", (event: Protocol.Network.LoadingFailedEvent) => {
-    const url = requestMeta.get(event.requestId)?.url;
+    const { url, method } = requestMeta.get(event.requestId) ?? {};
+    const reason = event.blockedReason ?? event.corsErrorStatus?.corsError;
     requestMeta.delete(event.requestId);
 
     logger.record({
@@ -123,7 +129,12 @@ export function attachNetworkEvents(
       timestamp: new Date().toISOString(),
       pageId,
       targetType,
-      error: { message: event.errorText, url },
+      error: {
+        message: reason ? `${event.errorText} (${reason})` : event.errorText,
+        url,
+        method,
+        canceled: event.canceled,
+      },
     });
   });
 }

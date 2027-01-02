@@ -44,6 +44,39 @@ export async function currentWorkerSession({ api }: BrowserEndpoints): Promise<W
   return sessions[0]!;
 }
 
+/** An error that a page caused. steel-browser has already taken secrets out of it. */
+export interface PageError {
+  kind: "console" | "exception" | "crash" | "request";
+  timestamp: string;
+  count: number;
+  message: string;
+  page?: string;
+  method?: string;
+  url?: string;
+}
+
+/** The newest errors first. */
+export async function recentErrors(
+  { api }: BrowserEndpoints,
+  limit: number,
+): Promise<{ errors: PageError[]; total: number }> {
+  let response: Response;
+  try {
+    response = await request(api, `/v1/logs/errors?limit=${limit}`, 10_000);
+    if (response.ok) return (await response.json()) as { errors: PageError[]; total: number };
+  } catch {
+    throw new ApiError(502, "browser_unreachable", "The browser did not answer. Try again.");
+  }
+  if (response.status === 404) {
+    throw new ApiError(
+      501,
+      "not_supported",
+      "This browser was opened before the server could read errors. A new browser can do it.",
+    );
+  }
+  throw new ApiError(502, "browser_error", "The browser could not read its errors. Try again.");
+}
+
 /**
  * Identifies the running Chrome process. steel-browser starts a blank Chrome when the old one
  * exits and still reports the session as live, so this ID is the only sign that it happened.

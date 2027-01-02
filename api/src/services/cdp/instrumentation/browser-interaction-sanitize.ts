@@ -1,6 +1,8 @@
 import type { BrowserInteractionEvent } from "./types.js";
 
 export const BROWSER_INTERACTION_SOURCE = "steel-browser-interaction";
+/** Marks what was typed. It is used to hide that text in errors, and is never logged. */
+export const TYPED_TEXT_SOURCE = "steel-browser-typed-text";
 export const MAX_BROWSER_INTERACTION_TEXT_LENGTH = 256;
 
 const ALLOWED_ACTIONS = new Set([

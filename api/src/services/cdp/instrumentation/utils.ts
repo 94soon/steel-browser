@@ -12,6 +12,20 @@ export function serializeRemoteObject(obj: Protocol.Runtime.RemoteObject): strin
   return obj.description ?? "<unknown>";
 }
 
+/** The message of an uncaught exception, and where it happened. */
+export function describeException(details: Protocol.Runtime.ExceptionDetails): {
+  message: string;
+  url?: string;
+} {
+  const { exception, text, url, lineNumber, columnNumber, stackTrace } = details;
+  return {
+    message: exception?.description ?? text,
+    url:
+      formatLocation(stackTrace) ??
+      (url ? `${url}:${lineNumber + 1}:${columnNumber + 1}` : undefined),
+  };
+}
+
 export function formatLocation(stackTrace?: Protocol.Runtime.StackTrace): string | undefined {
   if (!stackTrace?.callFrames?.[0]) return undefined;
   const frame = stackTrace.callFrames[0];
