@@ -4,7 +4,7 @@ import { CommandError } from "../errors.js";
 import type { CommandResult } from "../records.js";
 import { failed } from "../results.js";
 import { STEP_MS } from "../session.js";
-import { ending, type Context } from "./context.js";
+import { ending, pdfsShown, type Context } from "./context.js";
 import {
   check,
   dialog,
@@ -79,6 +79,7 @@ async function arrivals(
   if (!result.ok) {
     return result;
   }
+  await pdfsShown(ctx, ctx.active.downloads.since(mark));
   const opened = await ctx.active.tabs.openedSince(before, STEP_MS, () => ending(ctx));
   return {
     ...result,

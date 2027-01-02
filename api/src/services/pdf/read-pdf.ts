@@ -15,6 +15,7 @@ export interface PdfRequest {
   page: number;
   /** Stops before the page that would go over it. The first page is always whole. */
   maxChars: number;
+  password?: string;
 }
 
 export interface PdfText {

@@ -112,13 +112,18 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 | --- | --- |
 | `open_browser`, `show_browser`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 닫기 |
 | `navigate`, `act` | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행 |
-| `read_page`, `screenshot` | 페이지 내용, 탭 목록, PDF의 글 읽기, 화면 찍기 |
+| `read_page`, `screenshot` | 페이지 내용, 탭 목록, PDF의 글 읽기, 화면이나 PDF 쪽을 그림으로 보기 |
 | `read_errors` | 콘솔 오류와 실패한 요청을 최근 것부터 읽기. 기본 20개, 최대 100개 |
 | `run_script` | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음 |
 
 조작한 뒤에는 바뀐 부분만 돌려주고, 같은 요청이 두 번 오면 한 번만 실행합니다. 파일 올리기와 내려받기는 아직 없습니다.
 
-PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습니다. Chrome이 PDF를 화면에 띄우지 않고 세션 안에 내려받으므로 실시간 화면은 그대로 있습니다. 스캔한 그림뿐인 PDF, 비밀번호가 걸린 PDF, 50MB가 넘는 PDF는 읽지 못하고 그 이유를 알려 줍니다.
+PDF는 주소를 열거나 링크를 누르면 그 탭과 실시간 화면에 나옵니다. AI는 두 가지로 봅니다.
+
+- **글:** `read_page`의 `pdf`. 위첨자와 아래첨자는 `x^{2}`, `x_{i}`로, 표의 칸 사이는 ` | `로 적습니다. 페이지 안에 끼워진 PDF도 읽습니다.
+- **그림:** `screenshot`의 `pdf_page`. 수식, 그림, 복잡한 표, 스캔본처럼 글로 옮기기 어려운 쪽에 씁니다.
+
+비밀번호가 걸린 PDF는 탭에 입력 칸이 나옵니다. 관리 페이지의 실시간 화면에서 직접 입력하면 AI가 이어서 읽습니다. 비밀번호는 그 세션의 메모리에만 있고 AI에게 보이지 않습니다. 서버를 지키기 위해 1GB가 넘는 파일과, 읽는 데 메모리가 384MB 넘게 드는 파일은 열지 않습니다.
 
 ### AI가 읽는 오류
 

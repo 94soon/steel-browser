@@ -787,6 +787,7 @@ export class CommandEngine {
   private end(active: ActiveSession) {
     active.ended = true;
     active.downloads.detach();
+    active.pdfs.closeAll();
     const error = { code: "session_ended", message: "The session ended." };
     for (const job of active.queue.splice(0)) {
       this.finish(active, job.execution, "failed", error);

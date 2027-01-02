@@ -80,6 +80,13 @@ function connectionOf(browser: Browser): Connection | null {
   return null;
 }
 
+/** What the site answered when the tab last asked for a page. */
+interface Answer {
+  url: string;
+  pdf: boolean;
+  attachment: boolean;
+}
+
 interface Navigation {
   since: number;
   committed: boolean;
@@ -93,6 +100,10 @@ export class Tab {
   blocking = false;
   crashed = false;
   commits = 0;
+  committedAt = 0;
+  answer: Answer | null = null;
+  /** The PDFs that the frames of the page asked for. Chrome doesn't show or save them. */
+  readonly framedPdfs = new Set<string>();
   pressed: PressedButton | null = null;
   key: HeldKey | null = null;
   pointer: { x: number; y: number } | null = null;
@@ -114,6 +125,21 @@ export class Tab {
         this.requests.delete(this.requests.keys().next().value!);
       }
       this.requests.set(event.requestId, Date.now());
+    }
+  };
+  private readonly onResponse = (event: Protocol.Network.ResponseReceivedEvent) => {
+    if (event.type !== "Document") {
+      return;
+    }
+    const { url, mimeType, headers } = event.response;
+    const pdf = mimeType === "application/pdf";
+    if (event.frameId === this.targetId) {
+      const disposition = Object.entries(headers).find(
+        ([name]) => name.toLowerCase() === "content-disposition",
+      )?.[1];
+      this.answer = { url, pdf, attachment: /^\s*attachment/i.test(disposition ?? "") };
+    } else if (pdf) {
+      this.framedPdfs.add(url);
     }
   };
   private readonly onRequestDone = (event: { requestId: string }) => {
@@ -143,6 +169,8 @@ export class Tab {
     if (!event.frame.parentId) {
       this.crashed = false;
       this.commits++;
+      this.committedAt = Date.now();
+      this.framedPdfs.clear();
       if (this.navigation) {
         this.navigation.committed = true;
         this.navigation.loaderId = event.frame.loaderId;
@@ -440,6 +468,7 @@ export class Tab {
     this.client?.off("Page.lifecycleEvent", this.onLifecycle);
     this.client?.off("Inspector.targetCrashed", this.onCrashed);
     this.client?.off("Network.requestWillBeSent", this.onRequest);
+    this.client?.off("Network.responseReceived", this.onResponse);
     this.client?.off("Network.loadingFinished", this.onRequestDone);
     this.client?.off("Network.loadingFailed", this.onRequestDone);
     this.client = null;
@@ -459,6 +488,7 @@ export class Tab {
     client.on("Page.lifecycleEvent", this.onLifecycle);
     client.on("Inspector.targetCrashed", this.onCrashed);
     client.on("Network.requestWillBeSent", this.onRequest);
+    client.on("Network.responseReceived", this.onResponse);
     client.on("Network.loadingFinished", this.onRequestDone);
     client.on("Network.loadingFailed", this.onRequestDone);
     this.client = client;
@@ -595,6 +625,8 @@ export class TabRegistry {
   private readonly tabs = new Map<string, Tab>();
   private readonly byTarget = new Map<string, Tab>();
   private readonly arriving = new Map<string, number>();
+  /** Tabs that Chrome closed again because their address was a file. */
+  private readonly vanished = new Set<string>();
   private readonly onCreated = (target: Target) => {
     this.track(target);
   };
@@ -616,7 +648,9 @@ export class TabRegistry {
     }
   };
   private readonly onGone = ({ targetId }: Protocol.Target.TargetDestroyedEvent) => {
-    this.arriving.delete(targetId);
+    if (this.arriving.delete(targetId)) {
+      this.vanished.add(targetId);
+    }
   };
 
   constructor(
@@ -651,6 +685,7 @@ export class TabRegistry {
     this.connection?.off("Target.targetCreated", this.onArriving);
     this.connection?.off("Target.targetDestroyed", this.onGone);
     this.arriving.clear();
+    this.vanished.clear();
     this.connection = null;
     for (const tab of this.tabs.values()) {
       tab.close();
@@ -693,6 +728,14 @@ export class TabRegistry {
 
   get(id: string): Tab | undefined {
     return this.tabs.get(id);
+  }
+
+  byTargetId(targetId: string): Tab | undefined {
+    return this.byTarget.get(targetId);
+  }
+
+  hasVanished(targetId: string): boolean {
+    return this.vanished.has(targetId);
   }
 
   list(): Tab[] {
@@ -853,6 +896,9 @@ export class TabRegistry {
     const tab = this.byTarget.get(targetId);
     if (!tab) {
       return;
+    }
+    if (tab.commits === 0) {
+      this.vanished.add(targetId);
     }
     tab.close();
     this.byTarget.delete(targetId);

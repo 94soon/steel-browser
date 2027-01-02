@@ -182,6 +182,8 @@ const COMMANDS = [
       .optional(),
     page: z.number().int().min(1).optional(),
     maxChars: z.number().int().min(1).max(100_000).optional(),
+    picture: z.boolean().optional(),
+    tab,
   }),
   strict({
     command: z.literal("scroll"),

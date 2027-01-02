@@ -3,6 +3,7 @@ import type { Command, CommandRequest } from "./commands.js";
 import type { Dialog } from "./dialogs.js";
 import { Downloads } from "./downloads.js";
 import { DEFAULT_RECORD_LIMITS, Records, type Execution, type RecordLimits } from "./records.js";
+import { PdfTabs } from "./pdf-tabs.js";
 import { RefTable } from "./refs.js";
 import { TabRegistry, type BrowserHost, type OpenDialogs, type TabEvents } from "./tabs.js";
 
@@ -84,7 +85,11 @@ export class ActiveSession {
   readonly dialogs = new Map<string, Dialog>();
   readonly kept = new Map<string, KeptSnapshot>();
   readonly latest = new Map<string, string>();
-  readonly downloads = new Downloads(() => `f-${++this.counters.downloads}`);
+  readonly downloads = new Downloads(
+    () => `f-${++this.counters.downloads}`,
+    (download) => this.pdfs.show(download),
+  );
+  readonly pdfs: PdfTabs;
   running: Job | null = null;
   browser: Browser | null = null;
   pumping = false;
@@ -103,6 +108,7 @@ export class ActiveSession {
     this.records = new Records(limits, now, counters);
     this.refs = new RefTable(limits.maxRefs, counters);
     this.tabs = new TabRegistry(host, events, counters, dialogs);
+    this.pdfs = new PdfTabs(this.tabs);
   }
 
   get snapshots(): number {

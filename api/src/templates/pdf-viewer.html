@@ -1,0 +1,191 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>PDF</title>
+<style>
+  body {
+    margin: 0;
+    background: #525659;
+    color: #fff;
+    font:
+      14px system-ui,
+      sans-serif;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    gap: 16px;
+    padding: 10px 16px;
+    background: #323639;
+  }
+  h1 {
+    flex: 1;
+    margin: 0;
+    overflow: hidden;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  canvas {
+    display: block;
+    width: min(calc(100vw - 32px), 1000px);
+    margin: 12px auto;
+    background: #fff;
+  }
+  form,
+  p {
+    max-width: 400px;
+    margin: 20vh auto;
+    text-align: center;
+  }
+  input,
+  button {
+    padding: 6px 10px;
+    font: inherit;
+  }
+</style>
+<header>
+  <h1></h1>
+  <span id="position"></span>
+</header>
+<main></main>
+<!--
+  Shows one PDF in place of the page that its address would show. PdfViewer answers every request
+  of this page itself. The page runs in a sandbox without an origin, so a PDF that tricks pdf.js
+  gets nothing of the site it came from.
+-->
+<script type="module">
+  const { base, size, name, binding } = /* SETTINGS */ null;
+  const main = document.querySelector("main");
+  const position = document.querySelector("#position");
+  document.title = document.querySelector("h1").textContent = name;
+
+  const [pdfjs, worker] = await Promise.all([
+    import(`${base}build/pdf.min.mjs`),
+    import(`${base}build/pdf.worker.min.mjs`),
+  ]);
+  // A page without an origin can't start a worker from an address.
+  globalThis.pdfjsWorker = worker;
+
+  class Bytes extends pdfjs.PDFDataRangeTransport {
+    async requestDataRange(begin, end) {
+      const response = await fetch(`${base}bytes/${begin}-${end}`);
+      this.onDataRange(begin, new Uint8Array(await response.arrayBuffer()));
+    }
+  }
+  const loading = pdfjs.getDocument({
+    range: new Bytes(size, null),
+    rangeChunkSize: 262144,
+    disableAutoFetch: true,
+    disableStream: true,
+    cMapUrl: `${base}cmaps/`,
+    standardFontDataUrl: `${base}standard_fonts/`,
+    wasmUrl: `${base}wasm/`,
+    iccUrl: `${base}iccs/`,
+  });
+
+  let typed;
+  const unlocking = Promise.withResolvers();
+  const showing = Promise.withResolvers();
+  loading.onPassword = (answer, reason) => {
+    const retry = reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;
+    main.innerHTML = `<form><p></p><label>Password <input type="password" autocomplete="off"></label>
+      <button>Open</button></form>`;
+    main.querySelector("p").textContent = retry
+      ? "That password is wrong. Try again."
+      : "This PDF is locked. Type its password to open it.";
+    const input = main.querySelector("input");
+    input.focus();
+    main.querySelector("form").onsubmit = (event) => {
+      event.preventDefault();
+      typed = input.value;
+      answer(typed);
+    };
+    unlocking.resolve(answer);
+  };
+
+  async function draw(number, width, height) {
+    const page = await (await loading.promise).getPage(number);
+    const natural = page.getViewport({ scale: 1 });
+    const scale = Math.min(width / natural.width, height / natural.height);
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    await page.render({ canvas, viewport, background: "#fff" }).promise;
+    page.cleanup();
+    return canvas;
+  }
+
+  globalThis.pdfViewer = {
+    /** What came of opening the file, once it can be seen: open, locked or damaged. */
+    ready: Promise.race([unlocking.promise.then(() => "locked"), showing.promise]),
+    unlock: async (password) => (await unlocking.promise)(password),
+    /** A page as a WebP of at most `maxLength` characters of base64. */
+    async picture(number, side, maxLength) {
+      const { numPages } = await loading.promise;
+      if (number > numPages) return { pages: numPages };
+      for (let size = side; ; size = Math.round(size * 0.75)) {
+        const canvas = await draw(number, size, size);
+        for (const quality of [0.85, 0.6, 0.35]) {
+          const data = canvas.toDataURL("image/webp", quality).split(",")[1];
+          if (data.length <= maxLength || size < 200) return { pages: numPages, data };
+        }
+      }
+    },
+  };
+
+  loading.promise.then(
+    async (document_) => {
+      if (typed !== undefined) globalThis[binding](typed);
+      typed = undefined;
+      main.replaceChildren();
+      const pages = document_.numPages;
+      const first = (await document_.getPage(1)).getViewport({ scale: 1 });
+      const shown = new IntersectionObserver(
+        (entries) => {
+          for (const { isIntersecting, target } of entries) {
+            if (!isIntersecting || target.drawn) continue;
+            target.drawn = true;
+            const width = target.clientWidth * devicePixelRatio;
+            draw(Number(target.dataset.page), width, width * 4)
+              .then(
+                (canvas) => {
+                  target.width = canvas.width;
+                  target.height = canvas.height;
+                  target.getContext("2d").drawImage(canvas, 0, 0);
+                },
+                () => target.setAttribute("aria-label", `Page ${target.dataset.page} is damaged`),
+              )
+              .then(() => showing.resolve("open"));
+          }
+        },
+        { rootMargin: "100%" },
+      );
+      for (let number = 1; number <= pages; number++) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1000;
+        canvas.height = Math.round((1000 * first.height) / first.width);
+        canvas.dataset.page = number;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", `Page ${number} of ${pages}`);
+        main.append(canvas);
+        shown.observe(canvas);
+      }
+      const count = () => {
+        const middle = document.elementsFromPoint(innerWidth / 2, innerHeight / 2);
+        const page = middle.find((element) => element.dataset.page)?.dataset.page ?? 1;
+        position.textContent = `${page} / ${pages}`;
+      };
+      addEventListener("scroll", count, { passive: true });
+      count();
+      // Chrome draws nothing in a tab that is behind another one.
+      setTimeout(() => showing.resolve("open"), 3000);
+    },
+    () => {
+      showing.resolve("damaged");
+      main.innerHTML = "<p>This PDF is damaged and can't be shown.</p>";
+    },
+  );
+</script>

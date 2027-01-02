@@ -5,7 +5,7 @@ import type { CommandResult } from "../records.js";
 import { errorInfo } from "../results.js";
 import { clientOf, type Tab } from "../tabs.js";
 import {
-  arrive,
+  arriveOrDownload,
   crashedTab,
   dialogNote,
   ending,
@@ -91,7 +91,7 @@ export async function history(
   checkUrl(entry.url);
   const inFrame = entry.url === entries[currentIndex]?.url;
   touch(ctx);
-  const arrived = await arrive(ctx, tab, entry.url, () =>
+  const arrived = await arriveOrDownload(ctx, tab, entry.url, () =>
     Promise.all([
       page
         .waitForNavigation({
@@ -106,7 +106,7 @@ export async function history(
       session.send("Page.navigateToHistoryEntry", { entryId: entry.id }),
     ]),
   );
-  return { ok: true, effect: "applied", navigated: true, url: page.url(), ...arrived };
+  return { ok: true, effect: "applied", navigated: true, ...arrived };
 }
 
 export async function reload(ctx: Context, tabId: string | undefined): Promise<CommandResult> {
@@ -116,10 +116,10 @@ export async function reload(ctx: Context, tabId: string | undefined): Promise<C
   const url = entries[currentIndex]?.url || page.url();
   checkUrl(url);
   touch(ctx);
-  const arrived = await arrive(ctx, tab, url, () =>
+  const arrived = await arriveOrDownload(ctx, tab, url, () =>
     page.reload({ waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
   );
-  return { ok: true, effect: "applied", url: page.url(), ...arrived };
+  return { ok: true, effect: "applied", ...arrived };
 }
 
 async function historyOf(
