@@ -290,7 +290,8 @@ describe("downloads", () => {
     await run(open("/embeds-blob"), { command: "wait", ms: 300 });
     const [page] = await browser.pages();
     await page!.evaluate(`location.href = document.querySelector("embed").src`);
-    await page!.waitForSelector("canvas");
+    // The user can leave before the viewer has drawn anything.
+    await page!.waitForSelector("header");
     const shown = page!.url();
     await run(open("/"));
     const before = await page!.evaluate("history.length");
