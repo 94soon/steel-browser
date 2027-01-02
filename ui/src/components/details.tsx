@@ -1,25 +1,43 @@
-import type { SessionDetails } from "../api";
-import { formatBytes, formatDate, formatDuration, formatProxy } from "../format";
+import type { Session } from "../api";
+import {
+  formatBytes,
+  formatDate,
+  formatDuration,
+  formatEndReason,
+  formatProxy,
+  sessionPhase,
+} from "../format";
 import { CopyButton } from "./copy-button";
-import { CheckIcon, CrossIcon } from "./icons";
 
 type Detail = {
   label: string;
-  value: string | boolean;
+  value: string;
   copy?: boolean;
 };
 
-function detailsFor(session: SessionDetails): Detail[] {
-  const details: Detail[] = [{ label: "ID", value: session.id, copy: true }];
+function detailsFor(session: Session): Detail[][] {
+  const ended = sessionPhase(session) === "ended";
 
-  if (session.websocketUrl) {
-    details.push({ label: "WebSocket URL", value: session.websocketUrl, copy: true });
+  const address: Detail[] = [{ label: "ID", value: session.id, copy: true }];
+  if (session.websocketUrl && !ended) {
+    address.push({ label: "WebSocket URL", value: session.websocketUrl, copy: true });
   }
 
-  details.push(
+  const time: Detail[] = [
     { label: "Started", value: formatDate(session.createdAt) },
     { label: "Duration", value: formatDuration(session.duration) },
-    { label: "Timeout", value: session.timeout > 0 ? formatDuration(session.timeout) : "None" },
+  ];
+  if (ended) {
+    if (session.endedAt) time.push({ label: "Ended", value: formatDate(session.endedAt) });
+    time.push({ label: "End reason", value: formatEndReason(session) });
+  } else {
+    time.push({
+      label: "Timeout",
+      value: session.expiresAt ? formatDuration(session.timeout) : "None",
+    });
+  }
+
+  const browser: Detail[] = [
     {
       label: "Viewport",
       value: session.dimensions
@@ -28,45 +46,30 @@ function detailsFor(session: SessionDetails): Detail[] {
     },
     { label: "User agent", value: session.userAgent || "Default", copy: !!session.userAgent },
     { label: "Proxy", value: session.proxy ? formatProxy(session.proxy) : "None" },
-  );
-
+  ];
   if (session.proxy) {
-    const sent = formatBytes(session.proxyTxBytes);
-    const received = formatBytes(session.proxyRxBytes);
-    details.push({ label: "Proxy traffic", value: `${sent} sent, ${received} received` });
+    const sent = formatBytes(session.proxyTxBytes ?? 0);
+    const received = formatBytes(session.proxyRxBytes ?? 0);
+    browser.push({ label: "Proxy traffic", value: `${sent} sent, ${received} received` });
   }
+  browser.push({ label: "Selenium", value: session.isSelenium ? "On" : "Off" });
 
-  details.push(
-    { label: "Solve captcha", value: Boolean(session.solveCaptcha) },
-    { label: "Selenium", value: Boolean(session.isSelenium) },
-  );
-
-  return details;
+  return [address, time, browser];
 }
 
-function Bool({ on }: { on: boolean }) {
-  return (
-    <span className="bool" data-on={on} role="img" aria-label={on ? "On" : "Off"}>
-      {on ? <CheckIcon /> : <CrossIcon />}
-    </span>
-  );
-}
-
-export function Details({ session }: { session: SessionDetails }) {
-  return (
-    <dl className="details-grid">
-      {detailsFor(session).map(({ label, value, copy }) => (
-        <div key={label} className="detail-card">
+export function Details({ session }: { session: Session }) {
+  return detailsFor(session).map((group) => (
+    <dl key={group[0]?.label} className="facts">
+      {group.map(({ label, value, copy }) => (
+        <div key={label} className="fact">
           <dt>{label}</dt>
           <dd>
-            {typeof value === "boolean" ? (
-              <Bool on={value} />
-            ) : copy ? (
-              <CopyButton className="detail-copy" value={value} label={`Copy ${label}`}>
-                <span className="detail-value">{value}</span>
+            {copy ? (
+              <CopyButton className="fact-copy" value={value} label={`Copy ${label}`}>
+                <span className="fact-value">{value}</span>
               </CopyButton>
             ) : (
-              <span className="detail-value" title={value}>
+              <span className="fact-value" title={value}>
                 {value}
               </span>
             )}
@@ -74,5 +77,5 @@ export function Details({ session }: { session: SessionDetails }) {
         </div>
       ))}
     </dl>
-  );
+  ));
 }

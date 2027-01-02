@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { releaseSession } from "../api";
+import { formatError } from "../format";
 
 export function ReleaseButton({
   sessionId,
@@ -20,7 +21,7 @@ export function ReleaseButton({
       dialog.current?.close();
       onReleased();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(formatError(cause));
     } finally {
       setPending(false);
     }
@@ -50,8 +51,7 @@ export function ReleaseButton({
             Release session
           </h2>
           <p id="release-description" className="dialog-description">
-            This action cannot be undone. This will release your session and delete some of your
-            session data.
+            This closes the browser and deletes its sign-ins, logs and replay. This can't be undone.
           </p>
           {error && (
             <p className="dialog-error" role="alert">
@@ -75,7 +75,7 @@ export function ReleaseButton({
             disabled={pending}
             onClick={() => void release()}
           >
-            {pending ? "Releasing session…" : "Release session"}
+            {pending ? "Releasing…" : "Release session"}
           </button>
         </div>
       </dialog>

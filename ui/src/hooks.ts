@@ -6,7 +6,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { getActiveSession, wsUrl, type SessionDetails } from "./api";
+import {
+  ApiError,
+  getLiveDetails,
+  getSessions,
+  hasApiKey,
+  setApiKey,
+  wsUrl,
+  type SessionList,
+} from "./api";
 import { describeEvent, isBrowserEvent, type BrowserEvent, type EventSummary } from "./format";
 
 export type LogEntry = {
@@ -15,13 +23,19 @@ export type LogEntry = {
   summary: EventSummary;
 };
 
-type SessionState = {
-  session: SessionDetails | null | undefined;
-  error: string | null;
+type SessionsState = {
+  list: SessionList | undefined;
+  /** Set when the server wants a key. "wrong" when it refused the one it got. */
+  signIn: "needed" | "wrong" | null;
+  offline: boolean;
 };
 
-export function useActiveSession(intervalMs = 1000) {
-  const [state, setState] = useState<SessionState>({ session: undefined, error: null });
+export function useSessions(intervalMs = 1000) {
+  const [state, setState] = useState<SessionsState>({
+    list: undefined,
+    signIn: null,
+    offline: false,
+  });
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
 
@@ -32,14 +46,17 @@ export function useActiveSession(intervalMs = 1000) {
     const poll = async () => {
       if (document.visibilityState === "visible") {
         try {
-          const session = await getActiveSession(controller.signal);
-          setState({ session, error: null });
+          const list = await getSessions(controller.signal);
+          setState({ list, signIn: null, offline: false });
         } catch (error) {
           if (controller.signal.aborted) return;
-          setState((current) => ({
-            ...current,
-            error: error instanceof Error ? error.message : String(error),
-          }));
+          if (error instanceof ApiError && error.status === 401) {
+            const signIn = hasApiKey() ? "wrong" : "needed";
+            setApiKey(null);
+            setState({ list: undefined, signIn, offline: false });
+            return;
+          }
+          setState((current) => ({ ...current, offline: true }));
         }
       }
       if (!controller.signal.aborted) timer = window.setTimeout(poll, intervalMs);
@@ -53,6 +70,61 @@ export function useActiveSession(intervalMs = 1000) {
   }, [intervalMs, version]);
 
   return { ...state, refresh };
+}
+
+/** The selected session, kept in the address so that a reload shows the same one. */
+export function useSelectedSession() {
+  const [id, setId] = useState(() => window.location.hash.slice(1));
+
+  useEffect(() => {
+    const onHashChange = () => setId(window.location.hash.slice(1));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const select = useCallback((next: string) => {
+    window.history.replaceState(null, "", `#${next}`);
+    setId(next);
+  }, []);
+  return [id, select] as const;
+}
+
+export type OpenPage = { title: string; url: string };
+
+/** What each live session has open, to tell sessions apart. */
+export function useOpenPages(liveIds: string[], intervalMs = 5000) {
+  const [pages, setPages] = useState<Record<string, OpenPage | undefined>>({});
+  const ids = liveIds.join(",");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timers = new Map<string, number>();
+
+    const poll = async (id: string) => {
+      if (document.visibilityState === "visible") {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+        const details = await getLiveDetails(id, signal).catch(() => null);
+        if (details && "pages" in details) {
+          const page = details.pages.at(-1);
+          setPages((current) => ({ ...current, [id]: page }));
+        }
+      }
+      if (!controller.signal.aborted) {
+        timers.set(
+          id,
+          window.setTimeout(() => void poll(id), intervalMs),
+        );
+      }
+    };
+
+    for (const id of ids.split(",").filter(Boolean)) void poll(id);
+    return () => {
+      controller.abort();
+      for (const timer of timers.values()) window.clearTimeout(timer);
+    };
+  }, [ids, intervalMs]);
+
+  return pages;
 }
 
 export function useSocket(path: string, onMessage: (data: unknown) => void) {
@@ -95,13 +167,13 @@ export function useSocket(path: string, onMessage: (data: unknown) => void) {
   }, [path]);
 }
 
-export function useLogs(limit = 1000) {
+export function useLogs(path: string, limit = 1000) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const sequence = useRef(0);
   const pending = useRef<LogEntry[]>([]);
   const frame = useRef<number | null>(null);
 
-  useSocket("/v1/sessions/logs", (data) => {
+  useSocket(`${path}/v1/sessions/logs`, (data) => {
     const events = (Array.isArray(data) ? data : [data]).filter(isBrowserEvent);
     if (events.length === 0) return;
     const next = events.map((event) => ({
@@ -129,10 +201,10 @@ export function useLogs(limit = 1000) {
   return entries;
 }
 
-export function usePageId() {
+export function usePageId(path: string) {
   const [pageId, setPageId] = useState<string | null>(null);
 
-  useSocket("/v1/sessions/pageId", (data) => {
+  useSocket(`${path}/v1/sessions/pageId`, (data) => {
     if (typeof data === "object" && data !== null && "pageId" in data) {
       if (typeof data.pageId === "string") setPageId(data.pageId);
     }
@@ -141,11 +213,12 @@ export function usePageId() {
   return pageId;
 }
 
-export function useStoredToggle(key: string, initial: boolean) {
-  const [value, setValue] = useState(() => {
+/** A choice that this browser remembers. */
+export function useStored<T extends string>(key: string, choices: readonly T[], initial: T) {
+  const [value, setValue] = useState<T>(() => {
     try {
       const stored = window.localStorage.getItem(key);
-      return stored === null ? initial : stored === "1";
+      return choices.find((choice) => choice === stored) ?? initial;
     } catch {
       return initial;
     }
@@ -153,14 +226,13 @@ export function useStoredToggle(key: string, initial: boolean) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(key, value ? "1" : "0");
+      window.localStorage.setItem(key, value);
     } catch {
       return;
     }
   }, [key, value]);
 
-  const toggle = useCallback(() => setValue((current) => !current), []);
-  return [value, toggle] as const;
+  return [value, setValue] as const;
 }
 
 export function useShortcutKeys() {
@@ -186,18 +258,20 @@ export function useShortcutKeys() {
   }, []);
 }
 
-const darkScheme = "(prefers-color-scheme: dark)";
-
-function subscribeToScheme(onChange: () => void) {
-  const query = window.matchMedia(darkScheme);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+export function useMediaQuery(media: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const query = window.matchMedia(media);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    [media],
+  );
+  return useSyncExternalStore(subscribe, () => window.matchMedia(media).matches);
 }
 
 export function useColorScheme(): "dark" | "light" {
-  return useSyncExternalStore(subscribeToScheme, () =>
-    window.matchMedia(darkScheme).matches ? "dark" : "light",
-  );
+  return useMediaQuery("(prefers-color-scheme: dark)") ? "dark" : "light";
 }
 
 async function writeClipboard(text: string) {

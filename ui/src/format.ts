@@ -1,3 +1,5 @@
+import { ApiError, type Session } from "./api";
+
 export type Tone = "neutral" | "red" | "yellow" | "blue";
 
 export type LogKind =
@@ -139,7 +141,57 @@ export function formatTime(timestamp?: string): string {
 
 export function formatDate(timestamp: string): string {
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString("en-US");
+}
+
+/** Leaves out the site that is open now, so that the part that differs fits in a narrow row. */
+export function shortenUrls(message: string, origin: string | undefined): string {
+  return origin ? message.replaceAll(`${origin}/`, "/") : message;
+}
+
+export type SessionPhase = "starting" | "live" | "ended";
+
+export function sessionPhase(session: Session): SessionPhase {
+  if (session.status === "released" || session.status === "failed") return "ended";
+  // The session manager has no links for a browser that is still starting. A single
+  // steel-browser calls its unused browser "idle", and that one can be shown.
+  return session.debugUrl ? "live" : "starting";
+}
+
+export function formatRemaining(expiresAt: string): string {
+  const minutes = Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 60_000));
+  if (minutes < 60) return `${minutes} min left`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)} hr${rest > 0 ? ` ${rest} min` : ""} left`;
+}
+
+const endReasons: Record<string, string> = {
+  released: "Released",
+  timeout: "Timed out",
+  manager_shutdown: "Server shut down",
+  start_failed: "Failed to start",
+  browser_exited: "Browser closed or crashed",
+  unresponsive: "Browser stopped responding",
+};
+
+export function formatEndReason(session: Session): string {
+  return endReasons[session.endReason ?? ""] ?? "Ended";
+}
+
+const errorMessages: Record<string, string> = {
+  session_limit_reached: "All sessions are in use. Release one and try again.",
+  start_failed: "The browser didn't start. Try again.",
+  session_ended: "The session ended while it was starting.",
+  shutting_down: "The server is shutting down.",
+};
+
+export function formatError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.status === 401
+      ? "Enter your API key again."
+      : errorMessages[error.code ?? ""] ?? error.message;
+  }
+  return "Can't reach the server. Try again in a moment.";
 }
 
 export function formatDuration(ms: number): string {

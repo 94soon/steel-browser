@@ -447,6 +447,72 @@
             display: block;
         }
 
+        /*
+         * ?flush=true: for a page that embeds this view and lines up its own content with it.
+         * Tabs, address and picture start at the left edge, without boxes around them.
+         */
+        html[data-flush] {
+            --bg-primary: var(--content-bg);
+        }
+        html[data-flush][data-theme="light"] {
+            --content-bg: #ffffff;
+        }
+        html[data-flush] .tab-bar {
+            gap: 16px;
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+        html[data-flush] .tab {
+            min-width: 0;
+            max-width: 240px;
+            padding: 0;
+            font-size: 13px;
+        }
+        html[data-flush] .tab:hover,
+        html[data-flush] .tab.active {
+            background: none;
+            box-shadow: none;
+            color: var(--text-color);
+        }
+        html[data-flush] .address-bar {
+            gap: 8px;
+            height: 32px;
+            padding: 0;
+            border: 0;
+            background: none;
+        }
+        html[data-flush] .nav-buttons {
+            gap: 4px;
+            margin-left: -4px;
+        }
+        html[data-flush] .nav-button {
+            width: 24px;
+            height: 24px;
+        }
+        html[data-flush] .url-bar {
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: none;
+        }
+        html[data-flush] .url-bar:focus-within {
+            box-shadow: inset 0 -1px 0 var(--text-color);
+        }
+        html[data-flush] .url-security-icon.secure {
+            color: var(--icon-color);
+        }
+        html[data-flush] .connection-status {
+            margin: 0;
+        }
+        html[data-flush] .canvas {
+            top: 0;
+            left: 0;
+            transform: none;
+            outline: 1px solid var(--border-color);
+            outline-offset: -1px;
+        }
+
         @media (prefers-reduced-motion: reduce) {
             .tab,
             .nav-button,
@@ -455,6 +521,11 @@
             }
         }
     </style>
+    <script>
+        if (new URLSearchParams(window.location.search).get('flush') === 'true') {
+            document.documentElement.dataset.flush = 'true';
+        }
+    </script>
 </head>
 <body>
     <div class="container">

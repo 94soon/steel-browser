@@ -1,7 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
-import { apiUrl, type SessionDetails } from "../api";
-import { useColorScheme, usePageId } from "../hooks";
-import { Details } from "./details";
+import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { apiUrl, sessionPath, type Session } from "../api";
+import { useColorScheme } from "../hooks";
 import { Notice } from "./notice";
 
 const Replay = lazy(() => import("./replay").then((module) => ({ default: module.Replay })));
@@ -12,25 +11,29 @@ type BridgeMessage = {
   text?: string;
 };
 
-function LiveFrame({ url }: { url: string }) {
+function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const theme = useColorScheme();
 
   const src = useMemo(() => {
-    const target = new URL(url, window.location.href);
+    const target = new URL(url);
     target.searchParams.set("theme", theme);
     target.searchParams.set("clipboardBridge", "true");
+    target.searchParams.set("flush", "true");
     return target;
   }, [url, theme]);
 
   useEffect(() => {
-    const origin = src.origin;
+    // The sandboxed frame has no origin to name here. Only that frame gets these messages.
     const post = (message: Record<string, unknown>) =>
-      frame.current?.contentWindow?.postMessage(message, origin);
+      frame.current?.contentWindow?.postMessage(message, "*");
 
     const onMessage = async (event: MessageEvent<BridgeMessage | null>) => {
-      if (event.source !== frame.current?.contentWindow || event.origin !== origin) return;
+      if (!frame.current || event.source !== frame.current.contentWindow) return;
+      // The frame's content comes from a browser container. It gets the clipboard only right
+      // after a key press or click, never on its own.
+      if (!navigator.userActivation.isActive) return;
       const { type, requestId, text } = event.data ?? {};
       if (type === "requestClipboardRead") {
         try {
@@ -81,51 +84,30 @@ function LiveFrame({ url }: { url: string }) {
   }, [src]);
 
   return (
-    <div ref={container} className="player" tabIndex={0}>
+    <div
+      ref={container}
+      className="player"
+      data-view="live"
+      style={{ "--ratio": ratio } as CSSProperties}
+      tabIndex={0}
+    >
       <iframe
         ref={frame}
         src={src.toString()}
-        title="Live browser"
+        title="Live view"
         className="live-frame"
-        sandbox="allow-same-origin allow-scripts"
-        allow="clipboard-read; clipboard-write"
+        // Never allow-same-origin: it would let a page from the browser container read the key.
+        sandbox="allow-scripts allow-forms"
       />
     </div>
   );
 }
 
-function DevTools() {
-  const pageId = usePageId();
-  const query = pageId ? `?pageId=${encodeURIComponent(pageId)}` : "";
+export function Stage({ session, replayOpen }: { session: Session; replayOpen: boolean }) {
+  const { width, height } = session.dimensions ?? { width: 1920, height: 1080 };
 
   return (
-    <div className="dock">
-      <iframe
-        title="Chrome DevTools"
-        className="dock-frame"
-        src={apiUrl(`/v1/devtools/inspector.html${query}`)}
-      />
-    </div>
-  );
-}
-
-export function Stage({
-  session,
-  devtoolsOpen,
-  replayOpen,
-}: {
-  session: SessionDetails;
-  devtoolsOpen: boolean;
-  replayOpen: boolean;
-}) {
-  const docked = devtoolsOpen && Boolean(session.debugUrl) && !replayOpen;
-
-  return (
-    <section
-      className="stage"
-      data-devtools={docked ? "open" : "closed"}
-      aria-label={replayOpen ? "Replay" : "Live view"}
-    >
+    <section className="stage" aria-label={replayOpen ? "Replay" : "Live view"}>
       {replayOpen ? (
         <Suspense
           fallback={
@@ -134,23 +116,18 @@ export function Stage({
             </div>
           }
         >
-          <Replay key={session.id} sessionId={session.id} />
+          <Replay sessionId={session.id} />
         </Suspense>
-      ) : session.debugUrl ? (
-        <LiveFrame url={session.debugUrl} />
-      ) : (
+      ) : session.isSelenium ? (
         <div className="player">
-          <Notice title="No live view">
-            {session.isSelenium
-              ? "Selenium sessions don't stream a live view."
-              : "This session doesn't have a live view."}
-          </Notice>
+          <Notice title="No live view">Selenium sessions don't have a live view.</Notice>
         </div>
+      ) : (
+        <LiveFrame
+          url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)}
+          ratio={width / height}
+        />
       )}
-      {docked && <DevTools />}
-      <div className="stage-details">
-        <Details session={session} />
-      </div>
     </section>
   );
 }

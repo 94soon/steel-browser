@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
+import { extname } from "node:path";
 import type { Duplex } from "node:stream";
 import Fastify, {
   LogController,
@@ -21,7 +22,28 @@ declare module "fastify" {
 }
 
 const MAX_CREATE_BODY = 100 * 1024 * 1024;
-const PUBLIC_DIR = new URL("../public/", import.meta.url);
+/** The built dashboard from the repository's ui folder. */
+const DASHBOARD_DIR = new URL("../../ui/dist/", import.meta.url);
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+// Replays show recorded pages, which bring their own styles, images and fonts. Scripts never run.
+const DASHBOARD_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data: https:",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
 
 // steel-browser calls these on "the current session". Here they go under a session's ID.
 const CURRENT_SESSION_ACTIONS = new Set(["scrape", "screenshot", "pdf"]);
@@ -42,6 +64,7 @@ interface AppOptions {
   sessions: SessionManager;
   authenticate: Authenticator;
   loggerInstance?: FastifyBaseLogger;
+  dashboardDir?: URL;
 }
 
 function splitUrl(url: string): { path: string; query: string } {
@@ -51,7 +74,12 @@ function splitUrl(url: string): { path: string; query: string } {
     : { path: url.slice(0, index), query: url.slice(index) };
 }
 
-export async function buildApp({ sessions, authenticate, loggerInstance }: AppOptions) {
+export async function buildApp({
+  sessions,
+  authenticate,
+  loggerInstance,
+  dashboardDir = DASHBOARD_DIR,
+}: AppOptions) {
   const app = Fastify({
     ...(loggerInstance ? { loggerInstance } : { logger: false }),
     // Session links hold a token, so requests are not logged.
@@ -75,7 +103,7 @@ export async function buildApp({ sessions, authenticate, loggerInstance }: AppOp
   );
 
   app.get("/health", async () => ({ status: "ok" }));
-  await registerDashboard(app);
+  await registerDashboard(app, dashboardDir);
 
   await app.register(async (api) => {
     api.decorateRequest("principal");
@@ -151,8 +179,8 @@ export async function buildApp({ sessions, authenticate, loggerInstance }: AppOp
     }
     if (rest.startsWith("/cdp/")) {
       reply.hijack();
-      // Chrome DevTools can't start in a sandbox. It opens in its own tab, which doesn't share
-      // the dashboard's session storage, and the dashboard's own frames are always sandboxed.
+      // Chrome DevTools can't start in a sandbox. The dashboard opens it in its own tab, which
+      // doesn't share its session storage, and the dashboard's own frames are always sandboxed.
       const target = rest.slice("/cdp".length) + query;
       proxyRequest(request.raw, reply.raw, cdp, target, { sandbox: false });
     } else if (LINK_PAGES.includes(rest)) {
@@ -193,24 +221,26 @@ function ignoreBodies(app: FastifyInstance): void {
   app.addContentTypeParser("*", (_request, _payload, done) => done(null));
 }
 
-async function registerDashboard(app: FastifyInstance): Promise<void> {
-  const files = [
-    { path: "/", file: "index.html", type: "text/html; charset=utf-8" },
-    { path: "/dashboard.js", file: "dashboard.js", type: "text/javascript; charset=utf-8" },
-    { path: "/dashboard.css", file: "dashboard.css", type: "text/css; charset=utf-8" },
-  ];
-  for (const { path, file, type } of files) {
-    const content = await readFile(new URL(file, PUBLIC_DIR));
-    app.get(path, async (_request, reply) =>
+async function registerDashboard(app: FastifyInstance, dir: URL): Promise<void> {
+  const names = await readdir(dir, { recursive: true }).catch(() => []);
+  const files = names.filter((name) => extname(name) in CONTENT_TYPES);
+  if (!files.includes("index.html")) {
+    app.log.warn("The dashboard is not built. Run: npm run build:manager -w ui");
+    return;
+  }
+  for (const name of files) {
+    const content = await readFile(new URL(name, dir));
+    app.get(name === "index.html" ? "/" : `/${name}`, async (_request, reply) =>
       reply
         .headers({
-          "content-type": type,
-          "content-security-policy":
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
-            "frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+          "content-type": CONTENT_TYPES[extname(name)],
+          "content-security-policy": DASHBOARD_POLICY,
           "referrer-policy": "no-referrer",
           "x-content-type-options": "nosniff",
-          "cache-control": "no-cache",
+          // The names of built files change with their content.
+          "cache-control": name.startsWith("assets/")
+            ? "public, max-age=31536000, immutable"
+            : "no-cache",
         })
         .send(content),
     );

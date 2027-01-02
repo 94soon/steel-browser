@@ -1,0 +1,11 @@
+# The build starts in the repository's root and needs only these.
+*
+!package.json
+!package-lock.json
+!ui
+!manager
+**/node_modules
+**/dist
+**/build
+**/.env*
+manager/test

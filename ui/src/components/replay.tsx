@@ -1,7 +1,7 @@
 import { unpack } from "@rrweb/packer/unpack";
 import { EventType, Replayer } from "rrweb";
 import "rrweb/dist/style.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { getRecording, type RecordedEvent } from "../api";
 import { formatDuration } from "../format";
 import { PauseIcon, PlayIcon } from "./icons";
@@ -184,21 +184,28 @@ function Player({
 
   return (
     <>
-      <div ref={viewport} className="replay-viewport">
+      <div
+        ref={viewport}
+        className="replay-viewport"
+        style={{ aspectRatio: size.height ? size.width / size.height : 16 / 9 }}
+      >
         <div
           ref={root}
           className="replay-root"
-          style={{
-            width: size.width,
-            height: size.height,
-            transform: `translate(-50%, -50%) scale(${scale})`,
-          }}
+          style={
+            {
+              width: size.width,
+              height: size.height,
+              transform: `scale(${scale})`,
+              "--line": `${1 / scale}px`,
+            } as CSSProperties
+          }
         />
       </div>
       <div className="replay-controls">
         <button
           type="button"
-          className="round-button"
+          className="tool"
           aria-label={playLabel}
           title={playLabel}
           onClick={toggle}
@@ -208,7 +215,7 @@ function Player({
         <input
           type="range"
           className="replay-scrubber"
-          aria-label="Seek"
+          aria-label="Playback position"
           min={0}
           max={total}
           step={SEEK_STEP_MS}
@@ -219,8 +226,11 @@ function Player({
           {formatDuration(time)} / {formatDuration(total)}
         </span>
         {truncated && (
-          <span className="replay-note" title="The API stopped keeping events for this session.">
-            Size limit reached
+          <span
+            className="replay-note"
+            title="The recording reached its size limit. Nothing after that was saved."
+          >
+            Recording limit reached
           </span>
         )}
       </div>
@@ -236,7 +246,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "loading") {
     return (
       <div className="player">
-        <Notice title="Loading recording" busy />
+        <Notice title="Loading replay" busy />
       </div>
     );
   }
@@ -244,7 +254,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (status === "unavailable") {
     return (
       <div className="player">
-        <Notice title="No replay">The API has no recording for this session.</Notice>
+        <Notice title="No replay">This session has no recording.</Notice>
       </div>
     );
   }
@@ -252,9 +262,7 @@ export function Replay({ sessionId }: { sessionId: string }) {
   if (!tab || tab.events.length < 2) {
     return (
       <div className="player">
-        <Notice title="Nothing recorded yet">
-          Steel records pages in headless sessions. They show up here once a page loads.
-        </Notice>
+        <Notice title="Nothing recorded yet">It appears here once a page opens.</Notice>
       </div>
     );
   }

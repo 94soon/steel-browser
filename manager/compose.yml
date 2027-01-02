@@ -11,7 +11,9 @@ services:
     network_mode: none
 
   manager:
-    build: .
+    build:
+      context: ..
+      dockerfile: manager/Dockerfile
     image: steel-session-manager:local
     init: true
     # Also starts it again when the computer or Docker restarts.

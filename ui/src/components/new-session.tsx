@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
-import { createSession } from "../api";
+import { createSession, type Session } from "../api";
+import { formatError } from "../format";
 import { KeyChip } from "./key-chip";
 import { Segmented } from "./segmented";
 
@@ -10,7 +11,15 @@ const devices = [
   { value: "mobile", label: "Mobile" },
 ] as const;
 
-export function NewSessionButton({ onStarted }: { onStarted: () => void }) {
+const timeouts = [
+  { minutes: 10, label: "10 minutes" },
+  { minutes: 30, label: "30 minutes" },
+  { minutes: 60, label: "1 hour" },
+  { minutes: 240, label: "4 hours" },
+  { minutes: 720, label: "12 hours" },
+];
+
+export function NewSessionButton({ onStarted }: { onStarted: (session: Session) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [device, setDevice] = useState<Device>("desktop");
   const [pending, setPending] = useState(false);
@@ -31,7 +40,8 @@ export function NewSessionButton({ onStarted }: { onStarted: () => void }) {
     setPending(true);
     setError(null);
     try {
-      await createSession({
+      const session = await createSession({
+        timeout: Number(data.get("timeout")) * 60_000,
         deviceConfig: { device },
         dimensions: width && height ? { width: Number(width), height: Number(height) } : undefined,
         userAgent: text("userAgent"),
@@ -41,9 +51,9 @@ export function NewSessionButton({ onStarted }: { onStarted: () => void }) {
       dialog.current?.close();
       form.reset();
       setDevice("desktop");
-      onStarted();
+      onStarted(session);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(formatError(cause));
     } finally {
       setPending(false);
     }
@@ -76,10 +86,20 @@ export function NewSessionButton({ onStarted }: { onStarted: () => void }) {
               Start a new session
             </h2>
             <p id="new-session-description" className="dialog-description">
-              Configure options and start a new session. The current browser closes.
+              Configure options and start a new session. Other sessions keep running.
             </p>
           </div>
           <div className="dialog-body">
+            <label className="field">
+              <span>Timeout</span>
+              <select className="input" name="timeout" defaultValue={30}>
+                {timeouts.map(({ minutes, label }) => (
+                  <option key={minutes} value={minutes}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="field">
               <span>Device</span>
               <Segmented label="Device" value={device} onChange={setDevice} options={devices} />
@@ -161,7 +181,7 @@ export function NewSessionButton({ onStarted }: { onStarted: () => void }) {
               Cancel
             </button>
             <button type="submit" className="button" data-variant="primary" disabled={pending}>
-              {pending ? "Starting session…" : "Start session"}
+              {pending ? "Starting…" : "Start session"}
             </button>
           </div>
         </form>
