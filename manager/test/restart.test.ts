@@ -9,13 +9,14 @@ import { WebSocket } from "ws";
 import { buildApp } from "../src/app.js";
 import { apiKeyAuthenticator } from "../src/auth.js";
 import { loadConfig } from "../src/config.js";
+import { OpenRequests } from "../src/drain.js";
 import { buildMcpApp } from "../src/mcp/app.js";
 import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
 import { SqliteSessionStore } from "../src/session-store.js";
 import { SessionManager } from "../src/sessions.js";
 import { FakeRunner } from "./fake-runner.js";
-import { browserKeyOf, textOf, toolRequest } from "./mcp-client.js";
+import { browserKeyOf, callTool, listenRequest, textOf, toolRequest } from "./mcp-client.js";
 
 const KEY = "alice-key-0123456789";
 const log = pino({ level: "silent" });
@@ -269,6 +270,33 @@ describe("a manager that is about to stop", () => {
     expect([release.statusCode, release.json().code]).toEqual([503, "shutting_down"]);
     expect(runner.browsers.get(id)!.requests).toEqual([]);
     expect(describeSession(id).status).toBe("live");
+  });
+
+  it("waits for what an AI is doing, but not for its open subscription", async () => {
+    const { key, id } = await open();
+    await manager.mcp.listen({ host: "127.0.0.1", port: 0 });
+    const { port } = manager.mcp.server.address() as AddressInfo;
+    const requests = new OpenRequests([manager.mcp.server]);
+    const address = `http://127.0.0.1:${port}`;
+
+    const subscription = await fetch(`${address}/mcp`, listenRequest(KEY));
+    expect(subscription.headers.get("content-type")).toBe("text/event-stream");
+    let finish = () => {};
+    const browser = runner.browsers.get(id)!;
+    browser.delay = new Promise((resolve) => (finish = resolve));
+    const reading = callTool(address, KEY, "read_page", { browser_key: key });
+    await expect.poll(() => browser.requests.length).toBe(1);
+
+    manager.tools.close();
+    expect(await subscription.text()).toContain('"resultType":"complete"');
+    expect((await fetch(`${address}/mcp`, listenRequest(KEY))).status).toBe(503);
+    let drained = false;
+    const draining = requests.answered(60_000).then(() => (drained = true));
+    await sleep(50);
+    expect(drained).toBe(false);
+    finish();
+    await draining;
+    expect(textOf(await reading)).toBeTruthy();
   });
 
   it("closes the sockets of people who watch", async () => {
