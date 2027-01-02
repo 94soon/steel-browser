@@ -66,6 +66,11 @@ export class Downloads {
     return [...this.items.values()].at(-1);
   }
 
+  /** True while a file is arriving. */
+  running(): boolean {
+    return [...this.items.values()].some(({ state }) => !state);
+  }
+
   private readonly onStarted = (event: Protocol.Browser.DownloadWillBeginEvent) => {
     this.started++;
     this.items.set(event.guid, {

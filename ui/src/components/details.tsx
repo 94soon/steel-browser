@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { extendSession, restoreAiAccess, revokeAiAccess, type Session } from "../api";
 import {
+  describeWarning,
   formatActor,
   formatBytes,
   formatDate,
@@ -22,7 +23,12 @@ type Detail = {
 };
 
 /** The names of the limits, as in the rows below. */
-const closesBy = { idle: "Idle timeout", timeout: "Timeout", chrome_update: "Chrome update" };
+const closesBy = {
+  idle: "Idle timeout",
+  timeout: "Timeout",
+  chrome_update: "Chrome update",
+  paused: "Pause",
+};
 
 const aiAccess = { on: "On", revoked: "Turned off", none: "None" };
 
@@ -45,6 +51,10 @@ function detailsFor(session: Session): Detail[][] {
     use.push({ label: "Last used", value: `${time} · ${formatActor(session.lastUsedBy)}` });
   }
   if (session.aiAccess && !ended) {
+    if (session.control) {
+      const holder = session.control === "person" ? "A person" : "The AI";
+      use.push({ label: "In control", value: holder });
+    }
     use.push({ label: "AI access", value: aiAccess[session.aiAccess] });
   }
   if (ended) {
@@ -85,7 +95,12 @@ function detailsFor(session: Session): Detail[][] {
   }
   browser.push({ label: "Selenium", value: session.isSelenium ? "On" : "Off" });
 
-  return [address, use, time, browser].filter((group) => group.length > 0);
+  const blocked = (session.warnings ?? []).map((warning, index) => ({
+    label: index === 0 ? "Blocked" : `Blocked ${index + 1}`,
+    value: describeWarning(warning),
+  }));
+
+  return [address, use, time, blocked, browser].filter((group) => group.length > 0);
 }
 
 function TurnOffAi({ sessionId, onDone }: { sessionId: string; onDone: () => void }) {

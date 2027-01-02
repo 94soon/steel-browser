@@ -14,8 +14,13 @@ import {
   PageInfo,
 } from "../../types/casting.js";
 import { getPageFavicon, getPageTitle, navigatePage } from "../../utils/casting.js";
+import { HumanControl } from "../../services/human-control/human-control.js";
+import { noteKey } from "../../services/human-control/person-control.js";
 import { API_TOKEN_HEADER } from "../api-token.js";
 import { CastFormat, subscribeToScreencast } from "./page-screencast.js";
+
+/** Whether what someone does in the live view reaches the page. */
+export const mayPersonAct = ({ holder }: HumanControl) => holder !== "ai";
 
 export async function handleCastSession(
   request: IncomingMessage,
@@ -24,6 +29,7 @@ export async function handleCastSession(
   wss: Server,
   sessionService: SessionService,
   params: Record<string, string> | undefined,
+  control: HumanControl = new HumanControl(),
 ): Promise<void> {
   // The UI and the debug page connect to /v1/sessions/cast, which has no session ID and
   // means the active session. An ID in the path must still match that session.
@@ -296,6 +302,14 @@ export async function handleCastSession(
               | CloseTabEvent
               | GetSelectedTextEvent = JSON.parse(message.toString());
             const { type } = data;
+            // While an AI uses the browser, a person only watches until they take over.
+            if (type !== "getSelectedText" && !mayPersonAct(control)) return;
+            if (control.isPerson && type === "mouseEvent" && data.event.type === "mousePressed") {
+              control.values.endKeys();
+            }
+            if (control.isPerson && type === "keyEvent" && data.event.type !== "keyUp") {
+              noteKey(control.values, data.event);
+            }
 
             if (!targetClient || !targetPage) {
               console.error("No target page or client available for input handling");

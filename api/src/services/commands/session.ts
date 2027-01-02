@@ -1,10 +1,17 @@
 import type { Browser, CDPSession } from "puppeteer-core";
+import type { HumanControl } from "../human-control/human-control.js";
 import type { Command, CommandRequest } from "./commands.js";
 import type { Dialog } from "./dialogs.js";
 import { Downloads } from "./downloads.js";
 import { DEFAULT_RECORD_LIMITS, Records, type Execution, type RecordLimits } from "./records.js";
 import { RefTable } from "./refs.js";
-import { TabRegistry, type BrowserHost, type OpenDialogs, type TabEvents } from "./tabs.js";
+import {
+  TabRegistry,
+  type BrowserHost,
+  type OpenDialogs,
+  type Tab,
+  type TabEvents,
+} from "./tabs.js";
 
 export interface EngineHost extends BrowserHost {
   endSession(id: string): Promise<void>;
@@ -13,6 +20,8 @@ export interface EngineHost extends BrowserHost {
   downloadEvents(): CDPSession | null;
   released(id: string): boolean;
   quickActionsDone(): Promise<void>;
+  /** Who uses the browser. Without it, only the callers of this API do. */
+  control?: HumanControl;
 }
 
 export interface EngineLimits extends RecordLimits {
@@ -57,6 +66,8 @@ export interface Job {
   current: Command | null;
   inflight: Promise<unknown> | null;
   touched: boolean;
+  /** Tabs that did not answer when looking for what a person typed, with their page then. */
+  hanging: Map<Tab, unknown>;
   answering: boolean;
   cancelled: boolean;
 }

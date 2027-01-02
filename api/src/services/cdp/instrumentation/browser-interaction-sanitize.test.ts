@@ -105,7 +105,6 @@ describe("browser interaction sanitizer", () => {
 
     expect(interaction?.value).toEqual({
       inputType: "text",
-      valueLength: 8,
       text: "hello",
       redacted: undefined,
       checked: true,
@@ -114,6 +113,21 @@ describe("browser interaction sanitizer", () => {
       url: "https://example.com/form",
       title: undefined,
     });
+  });
+
+  it("doesn't tell which key of a keypad on the page was clicked", () => {
+    const click = (text: string) =>
+      sanitizeInteractionPayload({
+        interaction: {
+          action: "click",
+          eventType: "click",
+          target: { tagName: "button", text, attributes: { id: `key-${text}` } },
+          pointer: { x: 10, y: 20 },
+        },
+      });
+    expect(click("7")).toMatchObject({ target: { tagName: "button" }, pointer: undefined });
+    expect(JSON.stringify(click("7"))).not.toContain("7");
+    expect(click("OK")).toMatchObject({ target: { text: "OK" }, pointer: { x: 10, y: 20 } });
   });
 
   it("exposes text truncation for direct unit coverage", () => {

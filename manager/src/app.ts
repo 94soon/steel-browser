@@ -194,6 +194,57 @@ export async function buildApp({
         await sessions.restoreControl(session, actor(request.principal));
         return { success: true, ...sessions.describe(session) };
       });
+      // The AI waits while the person uses the browser.
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/take", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.takeControl(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/hand-back", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.handBack(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
+      // Answers what the page asks, such as with confirm(), while the person uses the browser.
+      for (const [path, accept] of [
+        ["accept", true],
+        ["dismiss", false],
+      ] as const) {
+        bodyless.post<{ Params: { id: string; dialog: string } }>(
+          `/v1/sessions/:id/dialogs/:dialog/${path}`,
+          async (request) => {
+            const session = sessions.get(request.principal, request.params.id);
+            const target = sessions.controlOf(session).dialog?.target;
+            const event = { type: "dialog", id: request.params.dialog, accept };
+            const input = { target, events: [event] };
+            if (target) await sessions.input(session, input, actor(request.principal));
+            return { success: true, ...sessions.describe(session) };
+          },
+        );
+      }
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/pause", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.pause(session, "person");
+        return { success: true, ...sessions.describe(session) };
+      });
+      bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/resume", async (request) => {
+        const session = sessions.get(request.principal, request.params.id);
+        await sessions.wake(session, actor(request.principal));
+        return { success: true, ...sessions.describe(session) };
+      });
+      // Only a person can let these go on again.
+      bodyless.post("/v1/sessions/pause", async (request) => {
+        const open = sessions.list(request.principal).filter(({ status }) => status === "live");
+        const results = await Promise.allSettled(
+          open.map((session) => sessions.pause(session, "person")),
+        );
+        const failed = open.filter((_session, index) => results[index]!.status === "rejected");
+        return {
+          success: failed.length === 0,
+          paused: open.length - failed.length,
+          failed: failed.map(({ id }) => id),
+        };
+      });
       bodyless.post<{ Params: { id: string } }>("/v1/sessions/:id/extend", async (request) => {
         const session = sessions.get(request.principal, request.params.id);
         sessions.extend(session, actor(request.principal));
@@ -293,6 +344,7 @@ export async function buildApp({
       const session = sessions.byLink(id, token);
       const { api: target, cdp } = sessions.liveEndpoints(session);
       const onUse = () => sessions.touch(session, LINK);
+      socket.on("close", sessions.addSocket(session, socket));
       const onFailure = (cause: string) => refused(502, cause, session.id);
       const rest = `/${segments.join("/")}`;
       if (rest.startsWith("/cdp/")) {

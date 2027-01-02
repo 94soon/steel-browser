@@ -62,6 +62,10 @@ export interface Execution {
   tab?: string;
   page?: TabInfo | null;
   observe?: Record<string, unknown>;
+  /** What the page needs from a person, such as a code from their phone. */
+  needsPerson?: string;
+  /** Sites that could not be reached because they are dangerous or in the private network. */
+  blockedSites?: { site: string; reason: string }[];
   bodyExpired: boolean;
 }
 

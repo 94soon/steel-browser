@@ -17,6 +17,7 @@ import { BrowserTools } from "../src/mcp/tools.js";
 import { SqliteSessionStore } from "../src/session-store.js";
 import { SessionManager } from "../src/sessions.js";
 import { FakeRunner } from "./fake-runner.js";
+import { openView } from "./view-client.js";
 import { browserKeyOf, callTool, listenRequest, textOf, toolRequest } from "./mcp-client.js";
 
 const KEY = "alice-key-0123456789";
@@ -32,7 +33,7 @@ let killed: Manager[];
 
 /** Everything that one manager process holds. The browsers belong to the runner. */
 async function startManager(env: Record<string, string> = {}) {
-  const config = loadConfig({ API_KEY: KEY, ...env });
+  const config = loadConfig({ API_KEY: KEY, PAUSE_TIMEOUT_MS: "0", ...env });
   const store = new SqliteSessionStore(dir, "default");
   const sessions = new SessionManager(runner, config, log, store);
   const authenticate = apiKeyAuthenticator(KEY);
@@ -182,7 +183,7 @@ describe("replacing the manager", () => {
     await replace();
     const waiting = await tool("read_page", { browser_key: key });
     expect(textOf(waiting)).toMatch(/connecting to this browser again/);
-    expect((await tool("live_frame", { browser_key: key })).structuredContent.status).toBe("retry");
+    expect((await openView(tool, key)).status).toBe("retry");
 
     runner.connectError = undefined;
     await manager.sessions.sweep();
@@ -316,7 +317,7 @@ describe("a manager that is about to stop", () => {
       expect(result.isError).toBe(true);
       expect(textOf(result)).toMatch(/same request again.*browser_key stays the same/);
     }
-    expect((await tool("live_frame", { browser_key: key })).structuredContent.status).toBe("retry");
+    expect((await openView(tool, key)).status).toBe("retry");
     const release = await manager.app.inject({
       method: "POST",
       url: `/v1/sessions/${id}/release`,

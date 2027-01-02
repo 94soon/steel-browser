@@ -22,8 +22,21 @@ export interface Frame {
   version: string;
   /** Base64 JPEG. */
   image: string;
+  /** Names the tab for as long as it is open. */
+  target: string;
   url: string;
   title: string;
+}
+
+interface Wanted {
+  after?: string;
+  waitMs: number;
+  /** The tab to show, if there is one with this address. */
+  tabUrl?: string;
+  /** Shows a tab that was opened since the last look. */
+  followNew?: boolean;
+  /** Ends the wait for a picture when something else has to be told. */
+  isNews?: () => boolean;
 }
 
 function listTargets(cdp: Endpoint): Promise<Target[]> {
@@ -58,6 +71,7 @@ class Screencast {
   private socket?: WebSocket;
   private target?: Target;
   private frame?: { version: string; image: string };
+  private known?: Set<string>;
   private count = 0;
   private checkedAt = 0;
   private checking?: Promise<void>;
@@ -71,16 +85,17 @@ class Screencast {
   ) {}
 
   /** Resolves with a frame other than `after`, or with undefined when the time is up. */
-  async next(after: string | undefined, waitMs: number, tabUrl?: string) {
+  async next({ after, waitMs, tabUrl, followNew, isNews }: Wanted): Promise<Frame | undefined> {
     clearTimeout(this.idleTimer);
     const deadline = Date.now() + waitMs;
     try {
       for (;;) {
-        await this.followTab(tabUrl);
+        await this.followTab(tabUrl, followNew);
         if (this.frame && this.target && this.frame.version !== after) {
-          return { ...this.frame, url: this.target.url, title: this.target.title };
+          const { id, url, title } = this.target;
+          return { ...this.frame, target: id, url, title };
         }
-        if (Date.now() >= deadline || this.stopped()) return undefined;
+        if (Date.now() >= deadline || this.stopped() || isNews?.()) return undefined;
         await sleep(POLL_MS);
       }
     } finally {
@@ -96,12 +111,15 @@ class Screencast {
   }
 
   /** Shows the tab the AI used last, and otherwise the one Chrome lists first. */
-  private followTab(tabUrl?: string): Promise<void> {
+  private followTab(tabUrl?: string, followNew?: boolean): Promise<void> {
     if (Date.now() - this.checkedAt < TAB_CHECK_MS) return this.checking ?? Promise.resolve();
     this.checkedAt = Date.now();
     this.checking = (async () => {
       const pages = (await listTargets(this.cdp)).filter(({ type }) => type === "page");
+      const opened = this.known && pages.find(({ id }) => !this.known!.has(id));
+      this.known = new Set(pages.map(({ id }) => id));
       const wanted =
+        (followNew ? opened : undefined) ??
         pages.find(({ url }) => url === tabUrl) ??
         pages.find(({ id }) => id === this.target?.id) ??
         pages[0];
@@ -153,11 +171,7 @@ export class LiveFrames {
   private readonly screencasts = new Map<string, Screencast>();
   private closed = false;
 
-  next(
-    sessionId: string,
-    cdp: Endpoint,
-    options: { after?: string; waitMs: number; tabUrl?: string },
-  ): Promise<Frame | undefined> {
+  next(sessionId: string, cdp: Endpoint, wanted: Wanted): Promise<Frame | undefined> {
     let screencast = this.screencasts.get(sessionId);
     if (!screencast) {
       screencast = new Screencast(
@@ -167,7 +181,12 @@ export class LiveFrames {
       );
       this.screencasts.set(sessionId, screencast);
     }
-    return screencast.next(options.after, options.waitMs, options.tabUrl);
+    return screencast.next(wanted);
+  }
+
+  /** Lets go of one browser. */
+  stop(sessionId: string): void {
+    this.screencasts.get(sessionId)?.close();
   }
 
   close(): void {

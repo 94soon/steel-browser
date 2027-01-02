@@ -35,6 +35,7 @@ export function createCommandEngine(
       return session.id !== id || session.status !== "live";
     },
     quickActionsDone: () => quickActionsDone(engine),
+    control: server.cdpService.humanControl,
   });
   server.cdpService.registerPlugin(
     new CommandsPlugin(engine, { id: () => server.sessionService.activeSession.id }),

@@ -9,6 +9,7 @@ import {
 } from "../format";
 import type { OpenPage } from "../hooks";
 import { ChromeStatus } from "./chrome-status";
+import { PauseAll } from "./pause-all";
 import { CrossIcon, KeyIcon, RailIcon, WindowIcon } from "./icons";
 
 export type ApiStatus = "connecting" | "online" | "reconnecting" | "offline";
@@ -22,7 +23,10 @@ const problems: Partial<Record<ApiStatus, { label: string; tone: Tone }>> = {
 
 function describe(session: Session, phase: SessionPhase): string {
   if (phase === "starting") return "Starting…";
-  if (phase === "live") return formatRemaining(session);
+  if (phase === "live") {
+    const waits = session.control === "ai" && session.needsPerson && !session.pausedAt;
+    return waits ? "Your turn" : formatRemaining(session);
+  }
   const reason = formatEndReason(session);
   return session.endedAt ? `${formatTime(session.endedAt).slice(0, 5)} · ${reason}` : reason;
 }
@@ -52,7 +56,10 @@ function SessionItem({
       title={blank ? session.id : `${page.title}\n${page.url}\n${session.id}`}
       onClick={() => onSelect(session.id)}
     >
-      <span className="session-dot" data-phase={phase} />
+      <span
+        className="session-dot"
+        data-phase={phase === "live" && session.pausedAt ? "paused" : phase}
+      />
       <span className="session-text">
         <span className="rail-item-label">{name}</span>
         <span className="session-state">{describe(session, phase)}</span>
@@ -133,7 +140,7 @@ export function Rail({
           </div>
         )}
       </nav>
-      {(problem || onSignOut || list?.chrome) && (
+      {(problem || onSignOut || list) && (
         <div className="rail-foot">
           {problem && (
             <div className="api-status" role="status" data-tone={problem.tone}>
@@ -141,6 +148,7 @@ export function Rail({
               {problem.label}
             </div>
           )}
+          <PauseAll sessions={active} onChanged={onChanged} />
           {list && <ChromeStatus list={list} onChanged={onChanged} />}
           {onSignOut && (
             <button type="button" className="rail-item" onClick={onSignOut}>

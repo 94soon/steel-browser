@@ -91,6 +91,14 @@ function sanitizeTarget(value: unknown): BrowserInteractionEvent["interaction"][
   };
 }
 
+/** A button with a single letter or digit on it is part of a keypad, such as one for a PIN. */
+function isKeypadKey(value: unknown): boolean {
+  const target = toRecord(value);
+  return [target?.text, target?.accessibleName].some(
+    (name) => typeof name === "string" && /^[\p{L}\p{N}]$/u.test(name.trim()),
+  );
+}
+
 export function sanitizeInteractionPayload(
   payload: unknown,
 ): BrowserInteractionEvent["interaction"] | null {
@@ -104,7 +112,9 @@ export function sanitizeInteractionPayload(
   if (typeof action !== "string" || !ALLOWED_ACTIONS.has(action)) return null;
   if (typeof eventType !== "string") return null;
 
-  const pointer = toRecord(interaction.pointer);
+  const keypad = isKeypadKey(interaction.target);
+  // Where someone clicked says which key it was.
+  const pointer = keypad ? undefined : toRecord(interaction.pointer);
   const keyboard = toRecord(interaction.keyboard);
   const value = toRecord(interaction.value);
   const page = toRecord(interaction.page);
@@ -121,7 +131,9 @@ export function sanitizeInteractionPayload(
   return {
     action: action as BrowserInteractionEvent["interaction"]["action"],
     eventType,
-    target: sanitizeTarget(interaction.target),
+    target: keypad
+      ? { tagName: optionalString(toRecord(interaction.target)?.tagName) }
+      : sanitizeTarget(interaction.target),
     endTarget: action === "drag" ? sanitizeTarget(interaction.endTarget) : undefined,
     endTimestamp:
       action === "drag" && typeof interaction.endTimestamp === "string"
@@ -152,7 +164,6 @@ export function sanitizeInteractionPayload(
     value: value
       ? {
           inputType: optionalString(value.inputType),
-          valueLength: optionalNumber(value.valueLength),
           text: optionalString(value.text),
           redacted: value.redacted === true ? true : undefined,
           checked: typeof value.checked === "boolean" ? value.checked : undefined,

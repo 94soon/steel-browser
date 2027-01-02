@@ -4,6 +4,7 @@ import { schemas } from "../../plugins/schemas.js";
 import type { CDPService } from "../../services/cdp/cdp.service.js";
 import { RecordingService } from "../../services/recording.service.js";
 import type { SessionService } from "../../services/session.service.js";
+import { HumanControl } from "../../services/human-control/human-control.js";
 import { BrowserEventType, EmitEvent } from "../../types/enums.js";
 import sessionsRoutes from "../sessions/sessions.routes.js";
 import recordingRoutes from "./recording.routes.js";
@@ -11,6 +12,7 @@ import recordingRoutes from "./recording.routes.js";
 describe("session recording", () => {
   let app: FastifyInstance;
   const session = { id: "first" };
+  const control = new HumanControl();
   const record = vi.fn();
   const emit = vi.fn();
 
@@ -19,6 +21,7 @@ describe("session recording", () => {
     app.decorate("cdpService", {
       getInstrumentationLogger: () => ({ record }),
       emit,
+      humanControl: control,
     } as unknown as CDPService);
     app.decorate("sessionService", { activeSession: session } as unknown as SessionService);
     app.decorate("recordingService", recording);
@@ -90,6 +93,21 @@ describe("session recording", () => {
       next: all.next,
       truncated: false,
     });
+  });
+
+  test("keeps nothing while a person uses the browser, and says so", async () => {
+    await start(new RecordingService(1_000_000));
+    control.give("person");
+    expect((await save({ events: ["secret"] })).json()).toEqual({ status: "ok", kept: false });
+    control.give("ai");
+    // The recorder then sends a full picture of the page, once.
+    expect((await save({ events: ["a"] })).json()).toEqual({ status: "ok", startOver: true });
+    expect((await save({ events: ["b"] })).json()).toEqual({ status: "ok" });
+    expect((await load("first")).json().batches.map((batch) => batch.events)).toEqual([
+      ["a"],
+      ["b"],
+    ]);
+    expect(emit).toHaveBeenCalledTimes(2);
   });
 
   test("stops keeping events at the size limit", async () => {
