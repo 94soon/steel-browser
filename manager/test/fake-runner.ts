@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import type {
   BrowserEndpoints,
   BrowserInstance,
+  BrowserOutput,
   BrowserRunner,
   BrowserSpec,
 } from "../src/runners/runner.js";
@@ -56,6 +57,12 @@ export class FakeRunner implements BrowserRunner {
   async unmarkRevoked(sessionId: string): Promise<void> {
     if (this.unmarkError) throw this.unmarkError;
     this.revoked.delete(sessionId);
+  }
+
+  output: BrowserOutput = { stdout: "", stderr: "" };
+
+  async lastOutput(): Promise<BrowserOutput> {
+    return this.output;
   }
 
   async stop(sessionId: string): Promise<void> {

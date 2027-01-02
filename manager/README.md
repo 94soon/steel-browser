@@ -44,9 +44,12 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 | 하고 싶은 일 | `manager` 폴더에서 실행 |
 | --- | --- |
 | 상태와 기록 보기 | `docker compose ps`, `docker compose logs -f manager` |
+| 업데이트하기 전의 기록까지 보기 | `docker compose exec manager cat /data/logs/default.log` |
 | 업데이트 | `git pull && docker compose up -d --build` |
 | 새 Chrome으로 바꾸기 | `./update-chrome.sh` |
 | 끄기 (모든 세션도 종료) | `./stop.sh` |
+
+기록은 한 줄에 JSON 하나입니다. 업데이트해도 지워지지 않고, 10MB 파일 다섯 개까지 보관합니다. 꽉 찬 파일은 `default.log.1`처럼 번호가 붙습니다. 서버가 시작할 때마다 커밋을 남기고, 브라우저가 비정상으로 꺼지면 마지막 경고와 오류를 남깁니다. 주소의 `?` 뒤와 키는 남기지 않습니다.
 
 ### 브라우저를 닫지 않는 업데이트
 

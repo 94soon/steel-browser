@@ -6,6 +6,7 @@ import type { Actor, Principal } from "./auth.js";
 import { safeEqual } from "./auth.js";
 import type { Config } from "./config.js";
 import { ApiError, notFound } from "./errors.js";
+import { lastWords } from "./last-words.js";
 import type { BrowserEndpoints, BrowserInstance, BrowserRunner } from "./runners/runner.js";
 import {
   MemorySessionStore,
@@ -640,6 +641,7 @@ export class SessionManager {
   private async stopBrowser(session: SessionRecord): Promise<void> {
     const connection = this.connections.get(session.id);
     try {
+      if (session.status === "failed") await this.logLastWords(session);
       await this.runner.stop(session.id);
       session.stopped = true;
       this.store.save(session);
@@ -649,6 +651,16 @@ export class SessionManager {
       this.log.error({ err: error, sessionId: session.id }, "Could not remove a browser");
     } finally {
       if (connection) connection.stopping = undefined;
+    }
+  }
+
+  /** The container's own log goes away with it. */
+  private async logLastWords({ id, endReason }: SessionRecord): Promise<void> {
+    try {
+      const lines = lastWords(await this.runner.lastOutput(id));
+      this.log.warn({ sessionId: id, reason: endReason, lines }, "Last words of a browser");
+    } catch (error) {
+      this.log.warn({ err: error, sessionId: id }, "Could not read the log of a browser");
     }
   }
 
