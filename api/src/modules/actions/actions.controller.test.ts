@@ -225,7 +225,7 @@ describe("pageLoadTimeLeft", () => {
 
 function fixture() {
   const browserService = {
-    isRunning: () => true,
+    getBrowserInstance: () => ({}),
     getPrimaryPage: vi.fn().mockRejectedValue(new Error("Primary page failed")),
     refreshPrimaryPage: vi.fn().mockResolvedValue(undefined),
   };
@@ -275,7 +275,7 @@ describe("quick action failures", () => {
   it("makes search wait for page setup before using the page", async () => {
     const page = { evaluate: vi.fn(), goto: vi.fn() };
     const browserService = {
-      isRunning: () => true,
+      getBrowserInstance: () => ({}),
       getPrimaryPage: vi.fn().mockResolvedValue(page),
       getLaunchConfig: () => ({ runtimeSettingsApplied: true }),
       waitForPageSetup: vi.fn().mockRejectedValue(new Error("setup failed")),
@@ -318,7 +318,7 @@ describe.skipIf(!chrome)("scrape extraction", () => {
     await page.setContent("<title>Gone</title><p>hello</p>");
     await page.evaluate(() => document.documentElement.remove());
     const browserService = {
-      isRunning: () => true,
+      getBrowserInstance: () => ({}),
       getPrimaryPage: vi.fn().mockResolvedValue(page),
       getLaunchConfig: () => undefined,
       waitForPageSetup: vi.fn().mockResolvedValue(undefined),
@@ -364,7 +364,7 @@ async function scrapePdf(buffer: ReturnType<typeof onePagePdf>) {
     contentType: "application/pdf",
   });
   const browserService = {
-    isRunning: () => true,
+    getBrowserInstance: () => ({}),
     getPrimaryPage: vi.fn().mockResolvedValue({}),
     getLaunchConfig: () => undefined,
     waitForPageSetup: vi.fn().mockResolvedValue(undefined),
