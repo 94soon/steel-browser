@@ -14,6 +14,8 @@
     "build": "npm run build -w api -w ui",
     "dev": "concurrently \"npm run dev -w api\" \"npm run dev -w ui\"",
     "test": "npm run test -w api",
+    "generate": "npm run generate:openapi -w api && npm run generate-api -w ui",
+    "check:generated": "npm run generate && git diff --exit-code --stat -- api/openapi ui/src/client || (echo 'The API changed. Run: npm run generate, and commit the result.' && exit 1)",
     "prepare": "husky"
   },
   "devDependencies": {
