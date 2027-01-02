@@ -1,7 +1,7 @@
 import { type Target, type CDPSession, TargetType } from "puppeteer-core";
 import type { FastifyBaseLogger } from "fastify";
 
-import { attachPageEvents } from "./page-events.js";
+import { attachDocumentEvents, attachPageEvents } from "./page-events.js";
 import type { AttachPageEventsOptions } from "./page-events.js";
 import { attachCDPEvents } from "./cdp-events.js";
 import {
@@ -20,6 +20,17 @@ const INTERNAL_EXTENSIONS = new Set<string>([
 
 export interface TargetInstrumentationOptions extends AttachPageEventsOptions {
   captureWorkerNetwork?: boolean;
+}
+
+/** The ID of the page that a frame is in, which can be inside other frames. */
+function pageIdOf(frame: CDPSession): string | undefined {
+  let session = frame as any;
+  while (session?._target?.()._getTargetInfo().type === "iframe") {
+    const parent = session.parentSession();
+    // Puppeteer gives a session without a parent as its own parent.
+    session = parent === session ? undefined : parent;
+  }
+  return session?._target?.()._targetId;
 }
 
 export class TargetInstrumentationManager {
@@ -136,6 +147,10 @@ export class TargetInstrumentationManager {
       }
 
       case TargetType.OTHER: {
+        if (!isExtensionTarget && (target as any)._getTargetInfo?.().type === "iframe") {
+          await this.attachFrame(target, type);
+          break;
+        }
         // Puppeteer pauses dedicated workers before publishing targetcreated, but resumes
         // them immediately after the event. Reuse that session so Network is enabled before
         // the worker can issue its first request instead of creating a second, late session.
@@ -217,6 +232,27 @@ export class TargetInstrumentationManager {
         break;
       }
     }
+  }
+
+  /** A frame from another site. Its page doesn't get its events. */
+  private async attachFrame(target: Target, type: TargetType): Promise<void> {
+    // Puppeteer enables Runtime, Network and Page on its own session.
+    const session: CDPSession | undefined = (target as any)._session?.();
+    if (!session) return;
+    const targetId = (target as any)._targetId;
+    this.cdpSessions.set(targetId, session);
+    this.puppeteerOwnedSessions.add(targetId);
+
+    const pageId = pageIdOf(session) ?? targetId;
+    attachDocumentEvents(session, this.logger, pageId, type, this.instrumentationOptions);
+    attachCDPEvents(session, this.logger, { traceCommands: false });
+    // The frame starts once this function yields, so everything is sent before that.
+    await Promise.all([
+      attachBrowserInteractionEvents(session, undefined, this.logger, type, pageId),
+      session.send("Log.enable").catch((err) => {
+        this.appLogger.error({ err }, `[TargetManager] Failed to enable Log for ${type}:`);
+      }),
+    ]);
   }
 
   detach(targetId: string) {

@@ -14,7 +14,8 @@ export const BROWSER_INTERACTION_WORLD = "__steel_browser_interactions__";
 
 export async function attachBrowserInteractionEvents(
   session: CDPSession,
-  page: Page,
+  /** Not given for a frame from another site, which has a session of its own. */
+  page: Page | undefined,
   logger: BrowserLogger,
   targetType: TargetType,
   pageId: string,
@@ -35,12 +36,12 @@ export async function attachBrowserInteractionEvents(
     });
   };
 
-  page.on("framenavigated", (frame) => {
+  page?.on("framenavigated", (frame) => {
     if (frame.parentFrame()) return;
     emitNavigate(frame.url());
   });
 
-  emitNavigate(page.url());
+  if (page) emitNavigate(page.url());
 
   session.on("Runtime.bindingCalled", (event: any) => {
     if (event?.name !== BROWSER_INTERACTION_BINDING || typeof event.payload !== "string") return;
@@ -76,24 +77,22 @@ export async function attachBrowserInteractionEvents(
 }
 
 export async function installBrowserInteractionScript(session: CDPSession): Promise<void> {
-  try {
-    await session.send("Runtime.addBinding" as any, {
+  const source = createBrowserInteractionScript(BROWSER_INTERACTION_BINDING);
+  // Both are sent at once, because a frame only waits for what was sent before it starts.
+  const [binding, script] = await Promise.allSettled([
+    session.send("Runtime.addBinding" as any, {
       name: BROWSER_INTERACTION_BINDING,
       executionContextName: BROWSER_INTERACTION_WORLD,
-    });
-  } catch {
-    // Interaction logging is best-effort and should not block target instrumentation.
-    return;
-  }
-
-  const source = createBrowserInteractionScript(BROWSER_INTERACTION_BINDING);
-  try {
-    await session.send("Page.addScriptToEvaluateOnNewDocument" as any, {
+    }),
+    session.send("Page.addScriptToEvaluateOnNewDocument" as any, {
       source,
       worldName: BROWSER_INTERACTION_WORLD,
       runImmediately: true,
-    });
-  } catch {
+    }),
+  ]);
+  // Interaction logging is best-effort and should not block target instrumentation.
+  if (binding.status === "rejected") return;
+  if (script.status === "rejected") {
     try {
       await session.send("Page.addScriptToEvaluateOnNewDocument" as any, {
         source,
