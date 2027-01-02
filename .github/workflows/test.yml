@@ -42,3 +42,64 @@ jobs:
         run: npm test -w api
         env:
           CHROME_EXECUTABLE_PATH: /usr/bin/google-chrome
+
+  manager-tests:
+    name: Manager Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: manager
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: manager/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the types
+        run: npm run typecheck
+
+      - name: Run the tests with fake browsers
+        run: npm test
+
+  manager-docker-tests:
+    name: Manager Tests with Real Browsers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: manager
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: manager/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The manager's image also builds the dashboard, and sets the firewall of each browser.
+      - name: Build the images
+        run: docker compose build
+        env:
+          API_KEY: only-needed-to-read-compose-yml
+
+      - name: Run the tests with real browsers
+        run: npm run test:docker

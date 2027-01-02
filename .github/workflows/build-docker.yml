@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   push_to_registry:
+    # Only for the original repository. Forks don't have its accounts and packages.
+    if: github.repository == 'steel-dev/steel-browser'
     name: Build and Push Latest Docker Image to GHCR
     runs-on: ubuntu-latest
     timeout-minutes: 45
