@@ -30,7 +30,7 @@ export interface FakeBrowser {
   /** What a person did in it. */
   input: any[];
   /** What the next question about the focus gets. */
-  focus: object;
+  focus?: object;
   /** Its tabs, for the live view. */
   pages: { id: string; type: "page"; url: string; title: string }[];
   /** What it answers to anything else, given the URL or not. A status in it is the HTTP status. */

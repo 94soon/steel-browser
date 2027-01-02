@@ -145,6 +145,7 @@ export interface SiteWarning {
 
 /** A question of the page, such as confirm(), that holds up everything until it is answered. */
 export interface PageDialog {
+  id: string;
   target: string;
   type: string;
   message: string;

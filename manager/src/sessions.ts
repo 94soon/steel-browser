@@ -443,6 +443,8 @@ export class SessionManager {
       if (Date.now() > deadline) throw stillWorking();
       await sleep(READY_POLL_MS);
     }
+    // That can have taken a while.
+    if (by === "idle" && Date.now() < this.closesAt(session)) return;
     const control = await notePause(endpoints);
     if (!control) throw tooOld();
     if (control.downloading) {
@@ -592,15 +594,15 @@ export class SessionManager {
     this.log.info({ sessionId: session.id, by }, "The AI has control again");
   }
 
-  /** Passes on what the person did in the browser. False when a part of it was not done. */
-  async input(session: SessionRecord, input: object, by: Actor): Promise<boolean> {
+  /** Passes on what the person did in the browser. Not done when a part of it was not. */
+  async input(session: SessionRecord, input: object, by: Actor) {
     const endpoints = this.liveEndpoints(session);
     if (!session.personSince) throw notInControl();
     this.touch(session, by);
     const { done, dialog } = await sendInput(endpoints, input);
     const control = this.connections.get(session.id)?.control;
     if (control) control.dialog = dialog;
-    return done;
+    return { done, dialog };
   }
 
   private async hold(

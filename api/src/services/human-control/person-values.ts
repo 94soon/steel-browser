@@ -1,4 +1,4 @@
-import { isLongEnough, maskValues } from "../cdp/instrumentation/redact.js";
+import { maskValues } from "../cdp/instrumentation/redact.js";
 import { SECRET_MASK, htmlForms } from "../commands/secrets.js";
 
 /** Longer ones are only hidden as they are written, because a loose pattern gets slow. */
@@ -10,7 +10,12 @@ const REF = /(\[ref=e\d+\])/;
 
 const withoutGaps = (text: string) => text.replace(/[\s-]+/g, "");
 /** Shorter ones would hide parts of ordinary words. They stay hidden inside their own field. */
-const canHide = (value: string) => isLongEnough(withoutGaps(value));
+const MIN_LENGTH = 4;
+/** Two letters of Chinese, Japanese or Korean are already a word. */
+const MIN_WIDE_LENGTH = 2;
+const WIDE = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const canHide = (value: string) =>
+  withoutGaps(value).length >= (WIDE.test(value) ? MIN_WIDE_LENGTH : MIN_LENGTH);
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** The value with any spaces and dashes between its letters, as in 4111 1111 or 4111-1111. */

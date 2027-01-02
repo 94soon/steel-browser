@@ -37,6 +37,8 @@ describe("values that a person typed", () => {
     const values = typed("12");
     expect(values.hide("12 items")).toBe("12 items");
     expect(values.any).toBe(true);
+    expect(typed("да").hide("всегда да")).toBe("всегда да");
+    expect(typed("민준").hide("민준 님")).toBe(`${MASK} 님`);
   });
 
   test("hides short words of Korean, Japanese and Chinese, but not what was typed before them", () => {

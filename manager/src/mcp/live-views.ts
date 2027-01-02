@@ -223,9 +223,12 @@ export class LiveViews {
           const { target, events, confirmed } = action;
           const types = events.some(({ type }) => type === "text" || type === "key");
           if (types && !allowTyping) return { problem: "typing_off" };
-          const done = await sessions.input(session, { target, events, confirmed }, by);
-          if (!types && !events.some(({ type }) => type === "up")) return { done };
-          return { done, focus: allowTyping && (await focusOf(endpoints, target)) };
+          const { done, dialog } = await sessions.input(session, { target, events, confirmed }, by);
+          // A page that shows a dialog can't say where the focus is.
+          const mayMoveFocus = types || events.some(({ type }) => type === "up");
+          if (!allowTyping || !mayMoveFocus || dialog) return { done };
+          // What the person did has arrived, also when this fails.
+          return { done, focus: await focusOf(endpoints, target).catch(() => undefined) };
         }
         sessions.touch(session, by);
         return { done: true, focus: await focusOf(endpoints, action.target) };

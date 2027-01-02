@@ -61,6 +61,13 @@ export function usable(ctx: Context, tab: Tab, crashed = false): Tab {
     throw crashedTab(tab);
   }
   if (!tab.blocking) {
+    // Going to another page is fine, also when this one hangs.
+    if (!crashed && ctx.host.control?.unchecked.has(tab)) {
+      throw new CommandError(
+        "hidden_from_ai",
+        `A person used tab ${tab.id}, and its page does not answer, so what they typed can't be hidden yet. Try again, or navigate that tab to another page.`,
+      );
+    }
     return tab;
   }
   const dialog = openDialogOn(ctx.active, tab.id);

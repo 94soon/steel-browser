@@ -36,7 +36,7 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     /** What the page needs from a person. */
     needsPerson?: "sign_in" | "bot_check" | "code" | "qr" | "phone_approval";
     /** What the page asks the person in control. Everything else waits for the answer. */
-    dialog?: { type: string; message: string };
+    dialog?: { id: string; type: string; message: string };
     pausedAt?: string;
     pausedBy?: "person" | "idle";
     /** How long a pause may last. 0 when browsers close instead. */
@@ -173,8 +173,8 @@ const change = (action: string) => (id: string) =>
 /** The AI waits until it is handed back. */
 export const takeControl = change("take");
 export const handBack = change("hand-back");
-export const acceptDialog = change("dialog/accept");
-export const dismissDialog = change("dialog/dismiss");
+export const answerDialog = (dialog: string, answer: "accept" | "dismiss") =>
+  change(`dialogs/${encodeURIComponent(dialog)}/${answer}`);
 export const pauseSession = change("pause");
 export const resumeSession = change("resume");
 

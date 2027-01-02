@@ -30,7 +30,7 @@ export const personInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("key"), key: z.string().min(1).max(30), modifiers }),
   z.object({ type: z.literal("text"), text: z.string().min(1).max(MAX_TEXT) }),
   z.object({ type: z.enum(["back", "forward", "reload"]) }),
-  z.object({ type: z.literal("dialog"), accept: z.boolean() }),
+  z.object({ type: z.literal("dialog"), id: z.string(), accept: z.boolean() }),
 ]);
 export type PersonInput = z.infer<typeof personInput>;
 
@@ -56,8 +56,10 @@ const isSafeOrigin = (origin: string) => /^https:\/\/[^/]+$/.test(origin);
 /** Switches the browser between a person and the AI, and passes on what the person does. */
 export class PersonControl {
   private queue: Promise<unknown> = Promise.resolve();
-  /** Whether the mouse button is down, as while dragging. */
-  private pressed = false;
+  /** Where the mouse is while its button is down, as when dragging. */
+  private pressed?: { x: number; y: number };
+  /** Whether the fields were noted since the person got the browser. */
+  private remembered = false;
 
   constructor(
     readonly control: HumanControl,
@@ -84,11 +86,14 @@ export class PersonControl {
         // Someone may have handed it back in the meantime.
         this.control.give("person");
         await this.engine?.stopWork(STOP_MS);
-        await this.inTabs(rememberFields);
+        // Later the fields can already hold what the person typed.
+        if (!this.remembered) await this.inTabs(rememberFields);
+        this.remembered = true;
         return;
       }
       if (this.control.isPerson) {
-        this.pressed = false;
+        this.pressed = undefined;
+        this.remembered = false;
         const { values, unchecked } = this.control;
         const missed = await this.inTabs((tab) => noteChangedFields(tab, values));
         for (const tab of missed) unchecked.add(tab);
@@ -109,15 +114,17 @@ export class PersonControl {
   input(targetId: string, events: PersonInput[], confirmed?: ConfirmedSites): Promise<boolean> {
     return this.inTurn(async () => {
       const tab = this.tab(targetId);
-      const session = await tab.session();
       for (const event of events) {
         if (!this.control.isPerson) return false;
         if (event.type === "dialog") {
-          await within(tab.answerDialog(event.accept), STOP_MS);
+          const { id, accept } = event;
+          if (!(await within(this.engine!.answerDialog(tab, id, accept), STOP_MS))) return false;
+          await this.letGo(tab);
           continue;
         }
         // What was meant for the page must not answer the dialog, or wait for it.
         if (tab.blocking) return false;
+        const session = await tab.session();
         if (event.type === "text" || event.type === "key") {
           const focus = await within(focusOf(tab), STOP_MS);
           if (
@@ -175,6 +182,15 @@ export class PersonControl {
     await within(Promise.race([input, blocked.promise]), STOP_MS).finally(() => blocked.stop());
   }
 
+  /** The dialog opened while the button was down, so the page was not told that it is up. */
+  private async letGo(tab: Tab): Promise<void> {
+    if (!this.pressed || tab.blocking) return;
+    const at = this.pressed;
+    this.pressed = undefined;
+    const up = { type: "mouseReleased", ...at, button: "left", clickCount: 1 } as const;
+    await this.sent(tab, (await tab.session()).send("Input.dispatchMouseEvent", up));
+  }
+
   /** False when the page does not answer. */
   private async point(
     tab: Tab,
@@ -199,14 +215,16 @@ export class PersonControl {
     };
     if (event.type === "down" || event.type === "up") {
       Object.assign(params, { button: "left", clickCount: event.clicks });
-      this.pressed = event.type === "down";
+      this.pressed = event.type === "down" ? { x: params.x, y: params.y } : undefined;
       if (this.pressed) {
         params.buttons = 1;
         this.control.values.endKeys();
       }
     }
-    if (event.type === "move" && this.pressed)
+    if (event.type === "move" && this.pressed) {
+      this.pressed = { x: params.x, y: params.y };
       Object.assign(params, { button: "left", buttons: 1 });
+    }
     if (event.type === "wheel") Object.assign(params, { deltaX: event.dx, deltaY: event.dy });
     await this.sent(tab, session.send("Input.dispatchMouseEvent", params));
     return true;

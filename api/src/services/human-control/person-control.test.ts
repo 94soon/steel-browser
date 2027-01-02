@@ -27,8 +27,11 @@ const PAGES: Record<string, string> = {
     <button style="position: fixed; inset: 50% 0 0 0" onclick="document.title = confirm('Send it?') ? 'Sent' : 'Not sent'">Send</button>`,
   [`${SITE}/drag`]: `<!doctype html><title>Drag</title>
     <script>onmousemove = (event) => { document.title = "Moved with " + event.buttons }</script>`,
+  [`${SITE}/press`]: `<!doctype html><title>Press</title><script>
+    onmousedown = () => { document.title = "Hello " + prompt("Name?", "Guest") };
+    onmousemove = (event) => { document.title = "Moved with " + event.buttons }</script>`,
   [`${SITE}/editor`]: `<!doctype html><title>Editor</title><iframe></iframe>
-    <script>frames[0].document.write('<input id="inner" autofocus>')</script>`,
+    <script>frames[0].document.write('<input id="inner" autofocus>'); frames[0].document.close()</script>`,
   [`${SITE}/qr`]: `<!doctype html><title>QR</title><canvas id="login-qr" width="200" height="200"></canvas>
     <script>const c = document.querySelector("canvas").getContext("2d"); c.fillRect(0, 0, 90, 90)</script>`,
   ["http://plain.test/"]: `<!doctype html><title>Plain</title><input id="name">`,
@@ -218,10 +221,20 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
     await person.switchTo("person");
     await page.focus("#cvc");
     await type("123");
+    // This field was not there before.
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", '<input id="late" aria-label="Late">');
+      document.querySelector<HTMLInputElement>("#late")!.focus();
+    });
+    await type("456");
     await person.switchTo("person");
     await person.switchTo("ai");
-    const { results } = await run({ command: "get", what: "value", target: "#cvc" });
-    expect(results[0].masked).toBe(true);
+    const { results } = await run(
+      { command: "snapshot" },
+      { command: "get", what: "value", target: "#cvc" },
+      { command: "get", what: "value", target: "#late" },
+    );
+    expect([results[1].masked, results[2].masked]).toEqual([true, true]);
   });
 
   test("the person answers a dialog, and nothing else reaches the page before", async () => {
@@ -235,9 +248,12 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
     const started = Date.now();
     expect(await person.input(targetId(), click)).toBe(true);
     const target = targetId();
-    expect(person.state().dialog).toEqual({ target, type: "confirm", message: "Send it?" });
+    const { id, ...dialog } = person.state().dialog!;
+    expect(dialog).toEqual({ target, type: "confirm", message: "Send it?" });
     expect(await person.input(target, [{ type: "reload" }])).toBe(false);
-    expect(await person.input(target, [{ type: "dialog", accept: true }])).toBe(true);
+    const accept = { type: "dialog", accept: true } as const;
+    expect(await person.input(target, [{ ...accept, id: `${id}0` }])).toBe(false);
+    expect(await person.input(target, [{ ...accept, id }])).toBe(true);
     await expect.poll(() => page.title()).toBe("Sent");
     expect(person.state().dialog).toBeUndefined();
     expect(Date.now() - started).toBeLessThan(2500);
@@ -264,6 +280,46 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
     );
     expect(results[2].masked).toBe(true);
     expect(JSON.stringify(results)).not.toContain("123");
+  });
+
+  test("accepting a question keeps the text that the page suggests", async () => {
+    await open(`${SITE}/press`);
+    await person.switchTo("person");
+    const at = { x: 0.5, y: 0.5, modifiers: 0 };
+    await person.input(targetId(), [{ type: "down", ...at, clicks: 1 }]);
+    // The button goes up while the question is open.
+    expect(await person.input(targetId(), [{ type: "up", ...at, clicks: 1 }])).toBe(false);
+    const { id } = person.state().dialog!;
+    await person.input(targetId(), [{ type: "dialog", id, accept: true }]);
+    await expect.poll(() => page.title()).toBe("Hello Guest");
+    await person.input(targetId(), [{ type: "move", ...at, x: 0.6 }]);
+    await expect.poll(() => page.title()).toBe("Moved with 0");
+  });
+
+  test("a tab that hangs at the hand-back holds up only its own commands", async () => {
+    await open(`${SITE}/login`);
+    const opened = await run({ command: "tab", action: "new" });
+    const other = opened.results[0].tab;
+    await run({ command: "navigate", url: `${FRAME}/card`, tab: other });
+    const pages = await browser.pages();
+    const hanging = pages.find((candidate) => candidate.url().startsWith(FRAME))!;
+    await person.switchTo("person");
+    await hanging.focus("#card");
+    const tab = engine.tabs().find(({ id }) => id === other)!;
+    const sites = { origin: FRAME, pageOrigin: FRAME };
+    await person.input(tab.targetId, [text("4111 1111")], sites);
+    const hang = hanging.evaluate(() => {
+      for (const end = Date.now() + 4000; Date.now() < end; );
+    });
+    await person.switchTo("ai");
+    const read = { command: "snapshot", tab: engine.tabs()[0]!.id };
+    const { results } = await run(read, { command: "snapshot", tab: other });
+    expect(results[0].ok).toBe(true);
+    expect(results[1].error.code).toBe("hidden_from_ai");
+    await hang;
+    const after = await run({ command: "get", what: "value", target: "#card", tab: other });
+    expect(after.results[0].masked).toBe(true);
+    await hanging.close();
   });
 
   test("dragging holds the button down", async () => {

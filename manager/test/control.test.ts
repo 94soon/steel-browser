@@ -167,8 +167,12 @@ describe("the live view in a chat", () => {
     const { key, id, browser } = await servers.open();
     const live = await servers.view(key);
     await live.act({ do: "take" });
-    const dialog = { target: "page-1", type: "confirm", message: "Send it?" };
-    const answer = { do: "input", target: "page-1", events: [{ type: "dialog", accept: true }] };
+    const dialog = { id: "d-1", target: "page-1", type: "confirm", message: "Send it?" };
+    const answer = {
+      do: "input",
+      target: "page-1",
+      events: [{ type: "dialog", id: "d-1", accept: true }],
+    };
     const press = { ...answer, events: [{ type: "up" }] };
     browser.dialog = dialog;
     await live.act(press);
@@ -179,8 +183,8 @@ describe("the live view in a chat", () => {
     browser.dialog = dialog;
     await servers.sessions.sweep();
     expect((await servers.api("GET", id)).json.dialog).toEqual(dialog);
-    await servers.api("POST", `${id}/dialog/dismiss`);
-    expect(browser.input.at(-1).events).toEqual([{ type: "dialog", accept: false }]);
+    await servers.api("POST", `${id}/dialogs/d-1/dismiss`);
+    expect(browser.input.at(-1).events).toEqual([{ type: "dialog", id: "d-1", accept: false }]);
     expect((await servers.api("GET", id)).json.dialog).toBeUndefined();
   });
 
@@ -205,6 +209,10 @@ describe("the live view in a chat", () => {
     // Neither the chat app nor the server's log can read it.
     expect(JSON.stringify(on.sent)).not.toMatch(/secret|shop/);
     expect(servers.logged()).not.toMatch(/secret-code/);
+
+    // It has arrived, even if the page can't say any more where the focus is.
+    first.browser.focus = undefined;
+    expect(await on.act(typing)).toMatchObject({ done: true });
   });
 
   it("is in one place at a time, and never jumps back by itself", async () => {

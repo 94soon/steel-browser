@@ -8,7 +8,7 @@ import {
   type CommandRequest,
 } from "./commands.js";
 import { dialogHint, openDialog, type Dialog } from "./dialogs.js";
-import { CommandError, statusFor, type RequestErrorCode } from "./errors.js";
+import { statusFor, type RequestErrorCode } from "./errors.js";
 import {
   crashedTab,
   dialogNote,
@@ -57,9 +57,6 @@ const MAX_IDEMPOTENCY_KEY = 255;
 /** After a person used the browser, one of these has to come before the next change. */
 const SHOWS_PAGE = new Set(["snapshot", "navigate", "screenshot"]);
 
-/** These may run on a page that does not answer any more. */
-const LEAVES_PAGE = new Set(["navigate", "reload", "tab", "dialog"]);
-
 const MAX_DIALOG_TEXT = 500;
 
 const READ_FIRST = {
@@ -72,6 +69,14 @@ function changesBeforeReading(commands: Command[]): boolean {
   const before = commands.slice(0, first < 0 ? undefined : first);
   // An open dialog has to be answered before the page can be read.
   return before.some((command) => isMutating(command) && command.command !== "dialog");
+}
+
+/** A dialog as the person sees it. */
+export interface PageDialog {
+  id: string;
+  target: string;
+  type: string;
+  message: string;
 }
 
 export interface EngineOptions {
@@ -246,14 +251,24 @@ export class CommandEngine {
   }
 
   /** The dialog that holds up a tab, for the person who uses the browser. */
-  openDialog(): { target: string; type: string; message: string } | undefined {
+  openDialog(): PageDialog | undefined {
     for (const tab of this.tabs()) {
       const dialog = tab.blocking && openDialogOn(this.active!, tab.id);
       if (!dialog) continue;
-      const { type, message } = dialog;
-      return { target: tab.targetId, type, message: message.slice(0, MAX_DIALOG_TEXT) };
+      const { id, type, message } = dialog;
+      return { id, target: tab.targetId, type, message: message.slice(0, MAX_DIALOG_TEXT) };
     }
     return undefined;
+  }
+
+  /** False when another dialog is open by now, which nobody has seen yet. */
+  async answerDialog(tab: Tab, id: string, accept: boolean): Promise<boolean> {
+    const dialog = tab.blocking ? openDialogOn(this.active!, tab.id) : undefined;
+    if (dialog?.id !== id) return false;
+    // Without a text, the page would get an empty one.
+    const text = accept && dialog.type === "prompt" ? dialog.defaultPrompt ?? "" : undefined;
+    await tab.answerDialog(accept, text);
+    return true;
   }
 
   /** True while a file arrives. Pausing then would break it off. */
@@ -427,6 +442,7 @@ export class CommandEngine {
       current: null,
       inflight: null,
       touched: false,
+      hanging: new Map(),
       answering: false,
       cancelled: false,
     });
@@ -628,7 +644,7 @@ export class CommandEngine {
       job.tab = undefined;
       execution.ran++;
       const ctx = this.context(active, job);
-      const work = this.checkTabs(command.command).then(() => execute(ctx, command));
+      const work = this.checkTabs(job).then(() => execute(ctx, command));
       const result = await this.track(active, job, command, ctx, work);
       if (!result) {
         return;
@@ -649,7 +665,7 @@ export class CommandEngine {
       job.touched = false;
       const ctx = this.context(active, job);
       const { observe: options } = job;
-      const work = this.checkTabs("observe").then(() => observe(ctx, options));
+      const work = this.checkTabs(job).then(() => observe(ctx, options));
       const observed = await this.track(active, job, null, ctx, work);
       if (!observed) {
         return;
@@ -674,26 +690,30 @@ export class CommandEngine {
     );
   }
 
-  /** Looks for what the person typed in tabs where that was not possible before. */
-  private async checkTabs(command: string): Promise<void> {
+  /**
+   * Looks for what the person typed in tabs where that was not possible before. Until it is, no
+   * command can use such a tab. See `usable`.
+   */
+  private async checkTabs(job: Job): Promise<void> {
     const { control } = this.host;
-    for (const tab of control?.unchecked ?? []) {
+    const check = async (tab: Tab) => {
       // After a crash the page starts again, without what was in its fields.
-      if (tab.closed || tab.crashed) control!.unchecked.delete(tab);
-      // While a dialog is open, commands can do nothing but answer it.
-      if (!control!.unchecked.has(tab) || tab.blocking) continue;
-      const checking = noteChangedFields(tab, control!.values).then(
-        () => true,
-        () => false,
-      );
-      if (await within(checking, STEP_MS)) control!.unchecked.delete(tab);
-      else if (!LEAVES_PAGE.has(command)) {
-        throw new CommandError(
-          "hidden_from_ai",
-          "A person used this browser, and a page does not answer, so what they typed can't be hidden yet. Try again, or navigate to another page.",
+      if (tab.closed || tab.crashed) return void control!.unchecked.delete(tab);
+      // A tab that hangs would hold up each command, also those for other tabs.
+      if (tab.blocking || job.hanging.get(tab) === tab.commits) return;
+      const until = this.now() + STEP_MS;
+      while (this.now() < until && !tab.blocking) {
+        const checking = noteChangedFields(tab, control!.values).then(
+          () => true,
+          () => false,
         );
+        if (await within(checking, until - this.now())) return void control!.unchecked.delete(tab);
+        // The page was just replaced by another one.
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
-    }
+      if (!tab.blocking) job.hanging.set(tab, tab.commits);
+    };
+    await Promise.all([...(control?.unchecked ?? [])].map(check));
   }
 
   /** Notes what the page needs from a person, for the AI and for whoever watches. */

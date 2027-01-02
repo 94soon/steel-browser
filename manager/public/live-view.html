@@ -852,9 +852,14 @@
       $("pause").addEventListener("click", () => change(pausedBy ? "resume" : "pause"));
       for (const id of ["accept", "dismiss"]) {
         $(id).addEventListener("click", async () => {
-          const events = [{ type: "dialog", accept: id === "accept" }];
-          const answer = await act({ do: "input", target: dialog?.target ?? tab, events });
-          if (answer.done) dialog = undefined;
+          if (!dialog) return;
+          const { target, id: asked } = dialog;
+          // Another click must not answer a question that comes after this one.
+          dialog = undefined;
+          render();
+          const events = [{ type: "dialog", id: asked, accept: id === "accept" }];
+          const answer = await act({ do: "input", target, events });
+          if (!answer.done) notice = "notSent";
           render();
         });
       }

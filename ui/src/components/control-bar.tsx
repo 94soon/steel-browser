@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
-  acceptDialog,
-  dismissDialog,
+  answerDialog,
   handBack,
   pauseSession,
   resumeSession,
@@ -33,8 +32,11 @@ function useAction(sessionId: string, onDone: () => void) {
 
 const pause: Action = { label: "Pause", run: pauseSession };
 const resume: Action = { label: "Resume", run: resumeSession };
-const accept: Action = { label: "OK", run: acceptDialog };
-const dismiss: Action = { label: "Cancel", run: dismissDialog };
+const accept = (dialog: string): Action => ({ label: "OK", run: answerDialog(dialog, "accept") });
+const dismiss = (dialog: string): Action => ({
+  label: "Cancel",
+  run: answerDialog(dialog, "dismiss"),
+});
 const take: Action = { label: "Take control", run: takeControl };
 const giveBack: Action = { label: "Hand back to AI", run: handBack };
 
@@ -77,17 +79,19 @@ export function ControlBar({ session, onChanged }: { session: Session; onChanged
               ? "Leave this page?"
               : `The page asks: ${dialog.message}`}
           </p>
-          {(dialog.type === "alert" ? [accept] : [dismiss, accept]).map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              className="pill-button"
-              disabled={pending !== null}
-              onClick={() => void start(action)}
-            >
-              {action.label}
-            </button>
-          ))}
+          {(dialog.type === "alert" ? [accept] : [dismiss, accept])
+            .map((answer) => answer(dialog.id))
+            .map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                className="pill-button"
+                disabled={pending !== null}
+                onClick={() => void start(action)}
+              >
+                {action.label}
+              </button>
+            ))}
         </div>
       )}
       {warning && warning.at !== seen && (

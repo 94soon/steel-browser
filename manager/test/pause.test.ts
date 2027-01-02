@@ -198,6 +198,18 @@ describe("a browser that a person paused", () => {
     expect((await pausing).json.pausedBy).toBe("person");
   });
 
+  it("does not happen on its own when someone came back while it waited", async () => {
+    const { id, browser, session } = await open();
+    browser.working = true;
+    session.lastUsedAt -= 16 * MINUTE;
+    const pausing = servers.sessions.pause(session, "idle");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    session.lastUsedAt = Date.now();
+    browser.working = false;
+    await pausing;
+    expect([browser.paused, (await state(id)).pausedBy]).toEqual([false, undefined]);
+  });
+
   it("is every browser after pausing all, also those that were paused before", async () => {
     const [used, idle, busy] = [await open(), await open(), await open()];
     await leaveAlone(idle.id);

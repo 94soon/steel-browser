@@ -210,12 +210,13 @@ export async function buildApp({
         ["accept", true],
         ["dismiss", false],
       ] as const) {
-        bodyless.post<{ Params: { id: string } }>(
-          `/v1/sessions/:id/dialog/${path}`,
+        bodyless.post<{ Params: { id: string; dialog: string } }>(
+          `/v1/sessions/:id/dialogs/:dialog/${path}`,
           async (request) => {
             const session = sessions.get(request.principal, request.params.id);
             const target = sessions.controlOf(session).dialog?.target;
-            const input = { target, events: [{ type: "dialog", accept }] };
+            const event = { type: "dialog", id: request.params.dialog, accept };
+            const input = { target, events: [event] };
             if (target) await sessions.input(session, input, actor(request.principal));
             return { success: true, ...sessions.describe(session) };
           },

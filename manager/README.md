@@ -42,13 +42,13 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 
 재부팅하면 관리 서버가 자동으로 다시 시작합니다. 재부팅 전에 있던 세션은 이어지지 않습니다.
 
-| 하고 싶은 일 | `manager` 폴더에서 실행 |
-| --- | --- |
-| 상태와 기록 보기 | `docker compose ps`, `docker compose logs -f manager` |
+| 하고 싶은 일                    | `manager` 폴더에서 실행                                  |
+| ------------------------------- | -------------------------------------------------------- |
+| 상태와 기록 보기                | `docker compose ps`, `docker compose logs -f manager`    |
 | 업데이트하기 전의 기록까지 보기 | `docker compose exec manager cat /data/logs/default.log` |
-| 업데이트 | `git pull && docker compose up -d --build` |
-| 새 Chrome으로 바꾸기 | `./update-chrome.sh` |
-| 끄기 (모든 세션도 종료) | `./stop.sh` |
+| 업데이트                        | `git pull && docker compose up -d --build`               |
+| 새 Chrome으로 바꾸기            | `./update-chrome.sh`                                     |
+| 끄기 (모든 세션도 종료)         | `./stop.sh`                                              |
 
 기록은 한 줄에 JSON 하나입니다. 업데이트해도 지워지지 않고, 10MB 파일 다섯 개까지 보관합니다. 꽉 찬 파일은 `default.log.1`처럼 번호가 붙습니다. 서버가 시작할 때마다 커밋을 남기고, 브라우저가 비정상으로 꺼지면 마지막 경고와 오류를 남깁니다. 주소의 `?` 뒤와 키는 남기지 않습니다.
 
@@ -80,10 +80,10 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 
 Claude 같은 AI 앱이 MCP로 브라우저를 열고 조작합니다. MCP 서버는 관리 페이지와 다른 포트(3001)를 쓰고, 그 포트로는 관리 페이지, 세션 API, 실시간 화면 링크에 접속할 수 없습니다.
 
-| 앱 | 연결 방법 | 대화 안 실시간 화면 |
-| --- | --- | --- |
-| claude.ai, Claude 데스크톱과 모바일 앱의 대화 | 인터넷에서 닿는 주소와 승인 페이지 | 나옴 |
-| Claude Code | 같은 컴퓨터에서 비밀 키 | 안 나옴. 관리 페이지에서 보기 |
+| 앱                                            | 연결 방법                          | 대화 안 실시간 화면           |
+| --------------------------------------------- | ---------------------------------- | ----------------------------- |
+| claude.ai, Claude 데스크톱과 모바일 앱의 대화 | 인터넷에서 닿는 주소와 승인 페이지 | 나옴                          |
+| Claude Code                                   | 같은 컴퓨터에서 비밀 키            | 안 나옴. 관리 페이지에서 보기 |
 
 ### claude.ai
 
@@ -112,13 +112,13 @@ claude mcp add --scope user --transport http browser http://localhost:3001/mcp \
 
 ### AI가 쓰는 도구
 
-| 도구 | 하는 일 |
-| --- | --- |
-| `open_browser`, `show_browser`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 닫기 |
-| `navigate`, `act` | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행 |
-| `read_page`, `screenshot` | 페이지 내용, 탭 목록, PDF의 글 읽기, 화면 찍기 |
-| `read_errors` | 콘솔 오류와 실패한 요청을 최근 것부터 읽기. 기본 20개, 최대 100개 |
-| `run_script` | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음 |
+| 도구                                            | 하는 일                                                           |
+| ----------------------------------------------- | ----------------------------------------------------------------- |
+| `open_browser`, `show_browser`, `close_browser` | 브라우저 열기, 실시간 화면 다시 보기, 닫기                        |
+| `navigate`, `act`                               | 주소 열기, 클릭과 입력 등 여러 단계를 한 번에 실행                |
+| `read_page`, `screenshot`                       | 페이지 내용, 탭 목록, PDF의 글 읽기, 화면 찍기                    |
+| `read_errors`                                   | 콘솔 오류와 실패한 요청을 최근 것부터 읽기. 기본 20개, 최대 100개 |
+| `run_script`                                    | 페이지에서 JavaScript 실행. `MCP_ALLOW_SCRIPTS=true`일 때만 있음  |
 
 로그인, 봇 확인, 인증 코드, QR 코드, 휴대전화 승인이 필요한 페이지가 나오면 답에 그 이유를 적고, 사람에게 넘기라고 AI에게 알려 줍니다. 여섯 자리 코드와 QR 코드는 AI가 처리하지 않습니다. 페이지의 글과 입력칸을 보고 짐작하는 것이라 놓치거나 잘못 알릴 수 있습니다.
 
@@ -190,20 +190,20 @@ PDF는 주소를 열거나 링크를 누른 뒤 `read_page`의 `pdf`로 읽습�
 
 `.env`에 적고 `docker compose up -d`를 다시 실행합니다. 전체 목록은 [`.env.example`](.env.example)에 있습니다.
 
-| 이름 | 기본값 | 뜻 |
-| --- | --- | --- |
-| `MAX_SESSIONS` | 3 | 동시에 띄울 수 있는 세션 수 |
-| `BROWSER_MEMORY_MB` | 2048 | 세션 하나가 쓸 수 있는 최대 메모리 |
-| `SESSION_TIMEOUT_MS` | 1800000 (30분) | 요청에 `timeout`이 없을 때의 자동 종료 시간 |
-| `IDLE_TIMEOUT_MS` | 900000 (15분) | 아무도 쓰지 않을 때 일시정지하기까지의 시간 |
-| `PAUSE_TIMEOUT_MS` | 3600000 (1시간) | 일시정지한 뒤 닫기까지의 시간. 0이면 쓰지 않는 브라우저를 일시정지하지 않고 바로 닫음. 사람이 누른 일시정지는 그때도 1시간 |
-| `CHAT_TYPING` | false | 대화 속 화면에서 글자를 입력할 수 있는지 |
-| `BROWSER_DNS` | `1.1.1.2,1.0.0.2` | 세션 브라우저가 쓰는 DNS 서버. `system`이면 이 컴퓨터의 설정. `ALLOW_PRIVATE_NETWORKS=true`면 기본값이 `system` |
-| `CHROME_SANDBOX` | true | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔 |
-| `ALLOW_PRIVATE_NETWORKS` | false | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지 |
-| `PUBLIC_URL` | `http://localhost:3000` | 관리 페이지에 다른 주소로 접속할 때 그 주소 |
-| `MCP_PUBLIC_URL` | 접속한 주소 | MCP 서버의 고정된 인터넷 주소 |
-| `MCP_ALLOW_SCRIPTS` | false | AI가 페이지에서 JavaScript를 실행해도 되는지 |
+| 이름                     | 기본값                  | 뜻                                                                                                                         |
+| ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `MAX_SESSIONS`           | 3                       | 동시에 띄울 수 있는 세션 수                                                                                                |
+| `BROWSER_MEMORY_MB`      | 2048                    | 세션 하나가 쓸 수 있는 최대 메모리                                                                                         |
+| `SESSION_TIMEOUT_MS`     | 1800000 (30분)          | 요청에 `timeout`이 없을 때의 자동 종료 시간                                                                                |
+| `IDLE_TIMEOUT_MS`        | 900000 (15분)           | 아무도 쓰지 않을 때 일시정지하기까지의 시간                                                                                |
+| `PAUSE_TIMEOUT_MS`       | 3600000 (1시간)         | 일시정지한 뒤 닫기까지의 시간. 0이면 쓰지 않는 브라우저를 일시정지하지 않고 바로 닫음. 사람이 누른 일시정지는 그때도 1시간 |
+| `CHAT_TYPING`            | false                   | 대화 속 화면에서 글자를 입력할 수 있는지                                                                                   |
+| `BROWSER_DNS`            | `1.1.1.2,1.0.0.2`       | 세션 브라우저가 쓰는 DNS 서버. `system`이면 이 컴퓨터의 설정. `ALLOW_PRIVATE_NETWORKS=true`면 기본값이 `system`            |
+| `CHROME_SANDBOX`         | true                    | Chrome 자체 보호 기능(샌드박스)을 쓸지. 이 기능 때문에 브라우저가 뜨지 않는 컴퓨터에서만 끔                                |
+| `ALLOW_PRIVATE_NETWORKS` | false                   | 세션 브라우저가 집이나 회사 네트워크에 접속해도 되는지                                                                     |
+| `PUBLIC_URL`             | `http://localhost:3000` | 관리 페이지에 다른 주소로 접속할 때 그 주소                                                                                |
+| `MCP_PUBLIC_URL`         | 접속한 주소             | MCP 서버의 고정된 인터넷 주소                                                                                              |
+| `MCP_ALLOW_SCRIPTS`      | false                   | AI가 페이지에서 JavaScript를 실행해도 되는지                                                                               |
 
 빈 페이지 하나에 약 450MB를 쓰고, 무거운 사이트에서는 더 씁니다. 기본값은 최대 6GB까지 쓰므로 메모리 8GB 컴퓨터에 맞습니다. 16GB라면 `MAX_SESSIONS=6` 정도까지, 4GB라면 1로 둡니다.
 
@@ -217,22 +217,22 @@ curl -X POST http://localhost:3000/v1/sessions \
   -d '{"timeout": 600000}'
 ```
 
-| 요청 | 하는 일 |
-| --- | --- |
-| `POST /v1/sessions` | 세션 만들기. steel-browser의 옵션에 `timeout`(밀리초)을 더해 받음 |
-| `GET /v1/sessions`, `GET /v1/sessions/:id` | 목록, 상태 |
-| `POST /v1/sessions/:id/release` | 그 세션만 종료 |
-| `POST /v1/sessions/:id/revoke`, `restore` | 그 세션을 연 AI의 접근 끊기, 다시 켜기 |
-| `POST /v1/sessions/:id/extend` | 닫히는 시각을 30분 늦추기 |
-| `POST /v1/sessions/:id/take`, `hand-back` | 사람이 넘겨받기, AI에게 돌려주기 |
-| `POST /v1/sessions/:id/dialog/accept`, `dialog/dismiss` | 직접 조작하는 동안 페이지가 띄운 창에 답하기 |
-| `POST /v1/sessions/:id/pause`, `resume` | 일시정지, 이어 가기 |
-| `POST /v1/sessions/pause` | 모두 일시정지 |
-| `POST /v1/chrome/switch`, `switch/cancel` | 새 브라우저와 다른 Chrome을 쓰는 세션을 `minutes`분(기본 5) 뒤에 닫기, 취소 |
-| `POST /v1/sessions/release` | 내 세션 모두 종료 |
-| `POST /v1/sessions/:id/commands` | 클릭, 입력 같은 명령 실행 |
-| `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf` | 지금 페이지 읽기 |
-| `/v1/sessions/:id/files`, `context`, `live-details`, `recording` | steel-browser로 전달 |
+| 요청                                                             | 하는 일                                                                     |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `POST /v1/sessions`                                              | 세션 만들기. steel-browser의 옵션에 `timeout`(밀리초)을 더해 받음           |
+| `GET /v1/sessions`, `GET /v1/sessions/:id`                       | 목록, 상태                                                                  |
+| `POST /v1/sessions/:id/release`                                  | 그 세션만 종료                                                              |
+| `POST /v1/sessions/:id/revoke`, `restore`                        | 그 세션을 연 AI의 접근 끊기, 다시 켜기                                      |
+| `POST /v1/sessions/:id/extend`                                   | 닫히는 시각을 30분 늦추기                                                   |
+| `POST /v1/sessions/:id/take`, `hand-back`                        | 사람이 넘겨받기, AI에게 돌려주기                                            |
+| `POST /v1/sessions/:id/dialogs/:dialog/accept`, `/dismiss`       | 직접 조작하는 동안 페이지가 띄운 창에 답하기                                |
+| `POST /v1/sessions/:id/pause`, `resume`                          | 일시정지, 이어 가기                                                         |
+| `POST /v1/sessions/pause`                                        | 모두 일시정지                                                               |
+| `POST /v1/chrome/switch`, `switch/cancel`                        | 새 브라우저와 다른 Chrome을 쓰는 세션을 `minutes`분(기본 5) 뒤에 닫기, 취소 |
+| `POST /v1/sessions/release`                                      | 내 세션 모두 종료                                                           |
+| `POST /v1/sessions/:id/commands`                                 | 클릭, 입력 같은 명령 실행                                                   |
+| `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf`              | 지금 페이지 읽기                                                            |
+| `/v1/sessions/:id/files`, `context`, `live-details`, `recording` | steel-browser로 전달                                                        |
 
 응답의 `debugUrl`은 실시간 화면, `websocketUrl`은 Puppeteer나 Playwright의 CDP 연결 주소입니다. 두 주소에는 그 세션만 볼 수 있는 토큰이 들어 있어서 **주소를 아는 사람은 세션이 끝날 때까지 키 없이도 그 브라우저를 조작할 수 있습니다.** 다른 사람에게 보여 주지 마세요.
 
@@ -262,21 +262,21 @@ npm run test:docker   # 실제 컨테이너로. 위의 docker compose build를 �
 
 PR을 올리면 GitHub Actions가 두 시험을 모두 돌립니다.
 
-| 파일 | 맡은 일 |
-| --- | --- |
-| `src/sessions.ts` | 세션의 시작과 끝, 한도, 타임아웃, 정리 |
-| `src/session-store.ts` | 세션 목록을 두는 곳. Docker 볼륨의 SQLite 파일이고, `STATE_DIR`이 없으면 메모리 |
-| `src/index.ts`, `src/drain.ts` | 시작, 그리고 다음 관리 서버에 넘기기(`SIGTERM`)와 모두 닫기(`SIGINT`) |
-| `src/runners/runner.ts` | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현 |
-| `src/runners/docker.ts` | Docker로 띄우기 |
-| `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh` | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기 |
-| `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |
-| `src/mcp/app.ts` | 인터넷에 여는 MCP 서버의 주소들 |
-| `src/mcp/oauth.ts` | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |
-| `src/mcp/tools.ts`, `src/mcp/commands.ts` | AI가 쓰는 도구, 페이지 조작과 결과 정리 |
-| `src/mcp/errors-report.ts` | 오류 목록을 AI가 읽을 글로 정리. 비밀 값을 가리는 곳은 `../api/src/services/cdp/instrumentation/redact.ts` |
-| `src/mcp/live-views.ts`, `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면과 직접 조작 |
-| `src/mcp/view-channel.ts`, `public/view-channel.js` | 그 화면과 서버 사이의 암호화 |
-| `../api/src/services/human-control` | 누가 조작하는지, 사람이 입력한 값 가리기, 막힌 이유와 막은 사이트 알아내기 |
-| `src/app.ts`, `src/proxy.ts` | API와 세션으로의 전달, 관리 페이지 |
-| `../ui` | 관리 페이지 화면 |
+| 파일                                                                       | 맡은 일                                                                                                    |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `src/sessions.ts`                                                          | 세션의 시작과 끝, 한도, 타임아웃, 정리                                                                     |
+| `src/session-store.ts`                                                     | 세션 목록을 두는 곳. Docker 볼륨의 SQLite 파일이고, `STATE_DIR`이 없으면 메모리                            |
+| `src/index.ts`, `src/drain.ts`                                             | 시작, 그리고 다음 관리 서버에 넘기기(`SIGTERM`)와 모두 닫기(`SIGINT`)                                      |
+| `src/runners/runner.ts`                                                    | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현                                         |
+| `src/runners/docker.ts`                                                    | Docker로 띄우기                                                                                            |
+| `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh`            | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기                                                 |
+| `src/auth.ts`                                                              | 요청한 사람 확인. Google 로그인은 여기에 추가                                                              |
+| `src/mcp/app.ts`                                                           | 인터넷에 여는 MCP 서버의 주소들                                                                            |
+| `src/mcp/oauth.ts`                                                         | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함                                           |
+| `src/mcp/tools.ts`, `src/mcp/commands.ts`                                  | AI가 쓰는 도구, 페이지 조작과 결과 정리                                                                    |
+| `src/mcp/errors-report.ts`                                                 | 오류 목록을 AI가 읽을 글로 정리. 비밀 값을 가리는 곳은 `../api/src/services/cdp/instrumentation/redact.ts` |
+| `src/mcp/live-views.ts`, `src/mcp/live-frames.ts`, `public/live-view.html` | 대화 안 실시간 화면과 직접 조작                                                                            |
+| `src/mcp/view-channel.ts`, `public/view-channel.js`                        | 그 화면과 서버 사이의 암호화                                                                               |
+| `../api/src/services/human-control`                                        | 누가 조작하는지, 사람이 입력한 값 가리기, 막힌 이유와 막은 사이트 알아내기                                 |
+| `src/app.ts`, `src/proxy.ts`                                               | API와 세션으로의 전달, 관리 페이지                                                                         |
+| `../ui`                                                                    | 관리 페이지 화면                                                                                           |
