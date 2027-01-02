@@ -18,7 +18,7 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     idleTimeout?: number;
     /** Milliseconds until closesAt, by the server's clock. */
     remaining?: number;
-    closesBecause?: "idle" | "timeout";
+    closesBecause?: "idle" | "timeout" | "chrome_update";
     canExtend?: boolean;
     chromeVersion?: string;
     /** Whether the AI that opened it may still use it. "none" when a person opened it. */
@@ -38,7 +38,7 @@ export type SessionList = {
   /** Changes when the session manager restarts, which browsers survive. */
   serverStartedAt?: string;
   /** Missing until the session manager has looked for a new Chrome. */
-  chrome?: { installed: string; newest: string };
+  chrome?: { installed: string; newest?: string };
 };
 
 export type RecordedEvent = eventWithTime | string;
@@ -151,6 +151,19 @@ export function restoreAiAccess(id: string): Promise<Session> {
 /** Keeps the browser open for 30 minutes more. */
 export function extendSession(id: string): Promise<Session> {
   return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/extend`, { method: "POST" });
+}
+
+/** Closes the browsers that have another Chrome than new ones get. */
+export function switchChrome(minutes: number): Promise<unknown> {
+  return request("/v1/chrome/switch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ minutes }),
+  });
+}
+
+export function cancelSwitch(): Promise<unknown> {
+  return request("/v1/chrome/switch/cancel", { method: "POST" });
 }
 
 export async function getRecording(

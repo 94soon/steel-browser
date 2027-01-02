@@ -69,6 +69,7 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 
 - 새 Chrome으로 브라우저 하나를 열어 페이지 열기, 입력, 캡처를 해 본 뒤, 모두 되면 새 브라우저에만 씁니다. 안 되면 아무것도 바꾸지 않습니다.
 - 서버는 멈추지 않고, 열린 브라우저는 닫힐 때까지 쓰던 Chrome을 씁니다. 어느 버전인지는 `Show details`에 나옵니다.
+- 예전 Chrome에 심각한 보안 문제가 있으면, 관리 페이지 왼쪽 아래의 `… on another Chrome`에서 그 Chrome을 쓰는 브라우저를 모두 닫을 수 있습니다. 5분 뒤나 바로를 고르고, 시간이 되기 전에는 취소할 수 있습니다. 실행 중인 단계는 1분까지 기다립니다. **로그인과 열린 페이지는 새 브라우저로 옮기지 않으므로 사라집니다.**
 - 최근 버전 세 개를 보관합니다. 고른 버전은 `compose.override.yml`에 적혀 서버를 업데이트해도 그대로입니다. 보관한 버전을 직접 지워서 빌드가 안 되면 이 파일을 지우고 다시 빌드하세요.
 
 ## Claude에 연결하기
@@ -180,6 +181,7 @@ curl -X POST http://localhost:3000/v1/sessions \
 | `POST /v1/sessions/:id/release` | 그 세션만 종료 |
 | `POST /v1/sessions/:id/revoke`, `restore` | 그 세션을 연 AI의 접근 끊기, 다시 켜기 |
 | `POST /v1/sessions/:id/extend` | 닫히는 시각을 30분 늦추기 |
+| `POST /v1/chrome/switch`, `switch/cancel` | 새 브라우저와 다른 Chrome을 쓰는 세션을 `minutes`분(기본 5) 뒤에 닫기, 취소 |
 | `POST /v1/sessions/release` | 내 세션 모두 종료 |
 | `POST /v1/sessions/:id/commands` | 클릭, 입력 같은 명령 실행 |
 | `POST /v1/sessions/:id/scrape`, `screenshot`, `pdf` | 지금 페이지 읽기 |

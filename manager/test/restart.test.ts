@@ -94,7 +94,9 @@ async function open(args: object = {}) {
   return { key, id: manager.sessions.findByKey(owner, key)!.id };
 }
 const describeSession = (id: string) => {
-  const { duration, remaining, ...rest } = manager.sessions.describe(manager.sessions.get(owner, id));
+  const { duration, remaining, ...rest } = manager.sessions.describe(
+    manager.sessions.get(owner, id),
+  );
   return rest;
 };
 const create = (options: object = {}) =>

@@ -29,12 +29,19 @@ const MAX_FAILED_CHECKS = 6;
 const ENDED_SESSIONS_KEPT = 50;
 /** What a person adds at a time. */
 const EXTENSION_MS = 30 * 60_000;
+/** How long a switch to another Chrome waits for what is running. */
+const MAX_SWITCH_WAIT_MS = 60_000;
 
 interface Connection {
   endpoints?: BrowserEndpoints;
   details?: WorkerSession;
   failedChecks: number;
   timer?: NodeJS.Timeout;
+  switchTimer?: NodeJS.Timeout;
+  /** Requests from an AI or the API that have no answer yet. */
+  working: number;
+  /** Called when the last of them is answered. */
+  onRest?: () => void;
   /** Set while the browser is being removed. */
   stopping?: Promise<void>;
 }
@@ -58,6 +65,8 @@ export type SessionManagerConfig = Pick<
   | "IDLE_TIMEOUT_MS"
 >;
 
+const newConnection = (): Connection => ({ failedChecks: 0, working: 0 });
+
 const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
 
 export const shuttingDown = () =>
@@ -65,6 +74,13 @@ export const shuttingDown = () =>
     503,
     "shutting_down",
     "The server is restarting. Send the same request again in about 10 seconds.",
+  );
+
+const closedForChrome = () =>
+  new ApiError(
+    410,
+    "session_ended",
+    "The user closed this browser to switch to another version of Chrome. Nothing was run.",
   );
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -90,7 +106,7 @@ export class SessionManager {
   ) {
     // Sessions of an earlier manager process. The sweep connects to their browsers.
     for (const session of store.list()) {
-      if (!session.stopped) this.connections.set(session.id, { failedChecks: 0 });
+      if (!session.stopped) this.connections.set(session.id, newConnection());
     }
   }
 
@@ -138,7 +154,10 @@ export class SessionManager {
   /** Leaves the open browsers to the next manager process. */
   async handOver(): Promise<void> {
     await this.stopWatching();
-    for (const { timer } of this.connections.values()) clearTimeout(timer);
+    for (const { timer, switchTimer } of this.connections.values()) {
+      clearTimeout(timer);
+      clearTimeout(switchTimer);
+    }
     // Whoever asked for these gets no answer any more.
     await this.endAll(this.store.list().filter(({ status }) => status === "idle"));
   }
@@ -219,7 +238,7 @@ export class SessionManager {
       lastUsedBy: by,
       stopped: false,
     };
-    const connection: Connection = { failedChecks: 0 };
+    const connection = newConnection();
     this.connections.set(id, connection);
     this.store.save(session);
     try {
@@ -312,6 +331,13 @@ export class SessionManager {
   /** Lets a browser stay open longer. Only for people, so that an AI can't keep one forever. */
   extend(session: SessionRecord, by: Actor): void {
     this.liveEndpoints(session);
+    if (session.switchAt) {
+      throw new ApiError(
+        409,
+        "chrome_update",
+        "This browser is about to close for another Chrome.",
+      );
+    }
     const latest = this.maxExpiresAt(session);
     const closesAt = this.closesAt(session);
     if (closesAt >= latest) {
@@ -328,6 +354,63 @@ export class SessionManager {
     this.log.info({ sessionId: session.id, by, keepUntil: session.keepUntil }, "Session extended");
   }
 
+  /**
+   * Closes the browsers that have another Chrome than new ones get, for when an old one has a
+   * serious hole. Nothing moves to a new browser, so nothing can end up in the wrong one.
+   */
+  closeOtherChromes(principal: Principal, version: string, delayMs: number, by: Actor): number {
+    const others = this.list(principal).filter(
+      (session) =>
+        session.status === "live" &&
+        session.chromeVersion !== version &&
+        !this.isSwitching(session),
+    );
+    for (const session of others) {
+      session.switchAt = Date.now() + delayMs;
+      this.store.save(session);
+      this.scheduleSwitch(session);
+      this.log.info(
+        { sessionId: session.id, by, switchAt: session.switchAt },
+        "Closing for Chrome",
+      );
+    }
+    return others.length;
+  }
+
+  /** Only until the time has come. After that they close. */
+  keepOtherChromes(principal: Principal, by: Actor): void {
+    for (const session of this.list(principal)) {
+      if (session.endedAt || !session.switchAt || this.isSwitching(session)) continue;
+      session.switchAt = undefined;
+      this.store.save(session);
+      clearTimeout(this.connections.get(session.id)?.switchTimer);
+      this.log.info({ sessionId: session.id, by }, "Not closing for Chrome");
+    }
+  }
+
+  private isSwitching({ switchAt }: SessionRecord): boolean {
+    return switchAt !== undefined && Date.now() >= switchAt;
+  }
+
+  private scheduleSwitch(session: SessionRecord): void {
+    const connection = this.connections.get(session.id);
+    if (!connection || session.switchAt === undefined) return;
+    clearTimeout(connection.switchTimer);
+    connection.switchTimer = setTimeout(
+      async () => {
+        if (connection.working > 0) {
+          await new Promise<void>((resolve) => {
+            connection.onRest = resolve;
+            connection.switchTimer = setTimeout(resolve, MAX_SWITCH_WAIT_MS);
+          });
+          clearTimeout(connection.switchTimer);
+        }
+        await this.end(session, { status: "released", reason: "chrome_update" });
+      },
+      Math.max(0, session.switchAt - Date.now()),
+    );
+  }
+
   private maxExpiresAt(session: SessionRecord): number {
     return session.maxExpiresAt ?? session.createdAt + this.config.MAX_SESSION_TIMEOUT_MS;
   }
@@ -339,12 +422,38 @@ export class SessionManager {
 
   /** When the session ends if nobody uses it from now on. */
   private closesAt(session: SessionRecord): number {
-    return session.endedAt ?? Math.min(session.expiresAt, this.idleAt(session));
+    const { endedAt, expiresAt, switchAt = Infinity } = session;
+    return endedAt ?? Math.min(expiresAt, switchAt, this.idleAt(session));
+  }
+
+  private closesBecause(session: SessionRecord): "chrome_update" | "idle" | "timeout" {
+    const closesAt = this.closesAt(session);
+    if (closesAt === session.switchAt) return "chrome_update";
+    return closesAt === session.expiresAt ? "timeout" : "idle";
   }
 
   /** Computed here, because the clock of whoever looks may be wrong. */
-  remainingMs(session: SessionRecord): number {
-    return Math.max(0, this.closesAt(session) - Date.now());
+  timeLeft(session: SessionRecord) {
+    return {
+      remaining: Math.max(0, this.closesAt(session) - Date.now()),
+      closesBecause: this.closesBecause(session),
+    };
+  }
+
+  /** Call `done` when the request is answered, so that the browser doesn't close during it. */
+  beginWork(session: SessionRecord, by: Actor): { endpoints: BrowserEndpoints; done: () => void } {
+    const endpoints = this.liveEndpoints(session);
+    if (this.isSwitching(session)) throw closedForChrome();
+    const connection = this.connections.get(session.id)!;
+    this.touch(session, by);
+    connection.working += 1;
+    return {
+      endpoints,
+      done: () => {
+        connection.working -= 1;
+        if (connection.working === 0) connection.onRest?.();
+      },
+    };
   }
 
   /** The browser behind a session, for a caller who may use it. */
@@ -358,6 +467,7 @@ export class SessionManager {
         "The server has just restarted and is connecting to this browser again. Send the same request again in about 10 seconds.",
       );
     }
+    if (session.endReason === "chrome_update") throw closedForChrome();
     throw session.status === "idle"
       ? new ApiError(409, "session_starting", "The session is still starting.")
       : new ApiError(410, "session_ended", `The session has ended (${session.endReason}).`);
@@ -391,9 +501,11 @@ export class SessionManager {
       closesAt: new Date(this.closesAt(session)).toISOString(),
       idleTimeout: this.config.IDLE_TIMEOUT_MS,
       ...(!session.endedAt && {
-        remaining: this.remainingMs(session),
-        closesBecause: this.idleAt(session) < session.expiresAt ? "idle" : "timeout",
-        canExtend: session.status === "live" && this.closesAt(session) < this.maxExpiresAt(session),
+        ...this.timeLeft(session),
+        canExtend:
+          session.status === "live" &&
+          !session.switchAt &&
+          this.closesAt(session) < this.maxExpiresAt(session),
       }),
       chromeVersion: session.chromeVersion,
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
@@ -496,6 +608,7 @@ export class SessionManager {
     const connection = this.connections.get(session.id);
     if (!session.endedAt) {
       clearTimeout(connection?.timer);
+      clearTimeout(connection?.switchTimer);
       session.status = status;
       session.endReason = reason;
       session.endedBy = by;
@@ -567,7 +680,10 @@ export class SessionManager {
       // Timers stand still while a laptop sleeps.
       return this.end(session, { status: "released", reason: "timeout" });
     }
-    if (now >= this.closesAt(session)) {
+    if (session.switchAt && now >= session.switchAt + MAX_SWITCH_WAIT_MS) {
+      return this.end(session, { status: "released", reason: "chrome_update" });
+    }
+    if (now >= this.closesAt(session) && !this.isSwitching(session)) {
       return this.end(session, { status: "released", reason: "idle" });
     }
     if (!instance?.endpoints) {
@@ -650,6 +766,7 @@ export class SessionManager {
     connection.details = details;
     connection.failedChecks = 0;
     this.scheduleTimeout(session, connection);
+    this.scheduleSwitch(session);
     this.log.info({ sessionId: session.id }, "Went on with a running session");
   }
 
@@ -682,7 +799,7 @@ export class SessionManager {
         chromeVersion: chrome.version,
         stopped: false,
       };
-      const connection: Connection = { endpoints, details, failedChecks: 0 };
+      const connection = { ...newConnection(), endpoints, details };
       this.connections.set(sessionId, connection);
       this.store.save(session);
       this.scheduleTimeout(session, connection);

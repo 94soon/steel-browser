@@ -7,6 +7,7 @@ export type EndReason =
   | "released"
   | "timeout"
   | "idle"
+  | "chrome_update"
   | "manager_shutdown"
   | "start_failed"
   | "browser_exited"
@@ -35,6 +36,8 @@ export interface SessionRecord {
   maxExpiresAt?: number;
   /** A person asked for it to stay open until then, used or not. */
   keepUntil?: number;
+  /** A person chose to close it then, because it has another Chrome than new browsers get. */
+  switchAt?: number;
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;
