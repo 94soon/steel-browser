@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SECRET_MASK as X } from "../../commands/secrets.js";
-import { maskValues, redactMessage, redactUrl, TypedText } from "./redact.js";
+import { maskValues, redactMessage, redactUrl } from "./redact.js";
 
 describe("redactUrl", () => {
   it.each([
@@ -30,6 +30,10 @@ describe("redactMessage", () => {
     [`SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON`],
     ["Minified React error #418; visit https://react.dev/errors/418 for the full message"],
     ["evaluating 'user?.name'"],
+    ["timeout of 120000 ms exceeded, started at 1767384000123"],
+    ["the limit is 1048576 bytes, got a length of 2097153"],
+    ["failed on 2027-01-03 05:10:22 with error code 2147024891"],
+    ["chunk 482913.js failed after 0.30000000000000004 s"],
   ])("keeps what helps to find the error: %s", (message) => {
     expect(redactMessage(message)).toBe(message);
   });
@@ -63,9 +67,25 @@ describe("redactMessage", () => {
     ["a hex key", "9f86d081884c7d659a2feaa0c55ad015"],
     ["base64", "q83vEjRWeJC/7d+qu8zd7v8BI0VniavN7w=="],
     ["a card number", "4242 4242 4242 4242"],
+    ["a phone number", "010-1234-5678"],
+    ["a birthday and more", "1990-05-12"],
     ["a one-time code", "482913"],
   ])("hides %s wherever it is", (_, secret) => {
     expect(redactMessage(`got ${secret} back`)).toMatch(new RegExp(`^got [.${X}]+ back$`));
+  });
+
+  it.each(["account 1767384000", "your code is 300000", "인증번호: 200000"])(
+    "hides a number after a word for a secret: %s",
+    (message) => {
+      expect(redactMessage(message)).toContain(X);
+      expect(redactMessage(message)).not.toMatch(/\d/);
+    },
+  );
+
+  it("hides a card number even where a count is expected", () => {
+    expect(redactMessage("length 4242424242424242, length 4242424242424241")).toBe(
+      `length ${X}, length 4242424242424241`,
+    );
   });
 
   it("is not slowed down by a message made to be slow", () => {
@@ -73,51 +93,6 @@ describe("redactMessage", () => {
     const startedAt = performance.now();
     for (const piece of pieces) redactMessage(piece.repeat(20_000 / piece.length));
     expect(performance.now() - startedAt).toBeLessThan(3000);
-  });
-});
-
-describe("TypedText", () => {
-  const typed = (...values: [string, boolean?][]) => {
-    const text = new TypedText();
-    for (const [value, sensitive = false] of values) text.add(value, sensitive);
-    return text;
-  };
-
-  it.each([
-    ["as it is", "no user Bob Lee", `no user ${X}`],
-    ["in lower case", "no user bob lee", `no user ${X}`],
-    ["encoded in an address", "GET /users/Bob%20Lee", `GET /users/${X}`],
-  ])("hides it %s", (_, message, expected) => {
-    expect(typed(["Bob Lee"]).hide(message)).toBe(expected);
-  });
-
-  it("hides what was typed so far, and short codes only as whole words", () => {
-    const text = typed(["hunt"], ["hunter2!"], ["123", true], ["ab"], ["next"]);
-    expect(text.hide("hunt, hunter2!, 123, 1234, ab")).toBe(`${X}, ${X}, ${X}, 1234, ab`);
-  });
-
-  it("hides even a single letter while it is the newest", () => {
-    expect(typed(["x"]).hide("invalid x, next")).toBe(`invalid ${X}, next`);
-    expect(typed(["("]).hide("invalid (")).toBe(`invalid ${X}`);
-  });
-
-  it("hides short Korean names, also with a particle", () => {
-    expect(typed(["김철수"], ["서울"], ["next"]).hide("김철수님은 서울에 없음")).toBe(
-      `${X}님은 ${X}에 없음`,
-    );
-  });
-
-  it("hides each line and each part of a long text", () => {
-    const long = Array.from({ length: 400 }, (_, index) => `word${index}`).join(" ");
-    const text = typed([`first line\n${long}`]);
-    expect(text.hide("got first line")).toBe(`got ${X}`);
-    expect(text.hide(long)).not.toMatch(/word/);
-  });
-
-  it("keeps a password while a long text is typed after it", () => {
-    const text = typed(["correct horse", true]);
-    for (let length = 4; length < 1000; length++) text.add("x".repeat(length), false);
-    expect(text.hide("correct horse")).toBe(X);
   });
 });
 

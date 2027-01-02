@@ -4,29 +4,66 @@ export const MAX_MESSAGE = 20_000;
 /** Shorter ones would hide parts of ordinary words. Two Korean or Chinese letters make a word. */
 const MIN_LENGTH = 4;
 const MIN_WIDE_LENGTH = 2;
-/** In a password or card field, even a security code of three digits counts. */
-const MIN_SENSITIVE_LENGTH = 3;
-const MAX_TYPED_CHARS = 25_000;
 /** Half of what secretMask takes, because it also adds a form with single spaces. */
 const MASK_CHARS = 50_000;
-/** A message can repeat only a part of a long text, so each part is hidden by itself. */
-const CHUNK = 1000;
 const WEB_ADDRESS = /\b[a-z][a-z\d+.-]{1,20}:\/\/[^\s"'`<>()]+/gi;
 const SCRIPT_POSITION = /(:\d{1,7}){1,2}$/;
 // The mask counts as a name, because someone may have typed the word "token" itself.
 const SECRET_NAME = `[\\w-]{0,40}(?:${SECRET_MASK}|pass(?:word|wd|phrase|code)|pwd|secret|token|api[-_]?key|credential|session|cookie|otp|csrf|xsrf|jwt|signature|\\bsid|\\bpin|\\bauth)[\\w-]{0,40}`;
 
-type Rule = [RegExp, string | ((match: string, ...groups: string[]) => string)];
+type Rule = [RegExp, string | ((match: string, offset: number, text: string) => string)];
 
 const hasLetterAndDigit = (text: string) => /[a-z]/i.test(text) && /\d/.test(text);
 const maskRandom = (match: string) => (hasLetterAndDigit(match) ? SECRET_MASK : match);
+
+/** Words before a number, or after it, that say what it counts. */
+const COUNTED_BEFORE =
+  /\b(?:errno|(?:error|status)(?: code)?|line|column|index|offset|position|length|size|width|height|timeout|limit|max(?:imum)?|min(?:imum)?|port)(?: (?:of|is|was))?[\s:=(-]{1,3}$/i;
+const COUNTED_AFTER =
+  /^ ?(?:m?s|milliseconds?|seconds?|[kmg]?i?b|bytes?|px|characters?|chars|items?|rows?|times|밀리초|초|바이트|글자|개|ミリ秒|秒|バイト|文字|件|回)(?![\p{L}\p{N}])/iu;
+const SCRIPT_NAME_AFTER = /^[\w.-]{0,100}\.(?:m?js|css)\b/;
+const SECRET_BEFORE =
+  /(?:code|account|card|phone|mobile|tel|number|\bno\.|코드|번호|계좌|카드|전화|コード|番号|口座|電話)[^\d\n]{0,15}$/i;
+/** Seconds or milliseconds since 1970, for the years 2020 to 2033. */
+const isClock = (number: string) => /^1(?:5[89]|[6-9]\d)\d{7}(?:\d{3})?$/.test(number);
+/** A day since 2020. Earlier ones are often birthdays. */
+const isDay = (number: string) =>
+  /^20[2-9]\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?: \d{2})?$/.test(number);
+
+/** The check digit that every card number has. */
+function isCard(number: string): boolean {
+  if (number.length < 13 || number.length > 19) return false;
+  const sum = [...number].reverse().reduce((total, digit, index) => {
+    const value = Number(digit) * (index % 2 ? 2 : 1);
+    return total + (value > 9 ? value - 9 : value);
+  }, 0);
+  return sum % 10 === 0;
+}
+
+/** Hides a number that can be a code, a card or a phone number, unless it is clearly another. */
+function maskNumber(number: string, offset: number, text: string): string {
+  if (isDay(number)) return number;
+  const isPlain = /^\d+$/.test(number);
+  if (!isPlain || isCard(number)) return SECRET_MASK;
+  const before = text.slice(Math.max(0, offset - 40), offset);
+  const after = text.slice(offset + number.length, offset + number.length + 120);
+  const isOrdinary =
+    COUNTED_BEFORE.test(before) ||
+    (!SECRET_BEFORE.test(before) &&
+      (isClock(number) ||
+        /^[1-9]\d{0,2}0{4,}$/.test(number) ||
+        /(?<![\d.])0\.$/.test(before) ||
+        SCRIPT_NAME_AFTER.test(after) ||
+        COUNTED_AFTER.test(after)));
+  return isOrdinary ? number : SECRET_MASK;
+}
 
 /** Long random values, wherever they are. File names of scripts stay, to find the code. */
 const RANDOM_VALUES: Rule[] = [
   [/(?<![\w-])[\w-]{24,}(?![\w-]|\.(?:m?js|css)\b)/g, maskRandom],
   [/(?<![a-z\d])[a-z\d]{16,}(?![a-z\d]|\.(?:m?js|css)\b)/gi, maskRandom],
-  // Codes, cards and phone numbers. A column of a minified script is not one.
-  [/(?<!:\d{1,7}:|\d)\d(?:[ -]?\d){5,}/g, SECRET_MASK],
+  // A column of a minified script is not one.
+  [/(?<!:\d{1,7}:|\d)\d(?:[ -]?\d){5,}/g, maskNumber],
 ];
 
 const TEXT_RULES: Rule[] = [
@@ -124,81 +161,6 @@ export function maskValues(values: string[]): (text: string) => string {
   return (text) => masks.reduce((result, mask) => mask(result), text);
 }
 
-const isLongEnough = (value: string) =>
+/** Two letters of Korean, Japanese or Chinese are already a word. */
+export const isLongEnough = (value: string) =>
   value.length >= (/[^\u0000-\u024f]/.test(value) ? MIN_WIDE_LENGTH : MIN_LENGTH);
-
-interface TypedValue {
-  /** Hidden only as a whole word. */
-  isShort: boolean;
-  /** Typing went on after it, so it goes first when there are too many. */
-  draft: boolean;
-}
-
-/** Remembers what was typed into the pages, only to hide it. Nothing reads it back. */
-export class TypedText {
-  private readonly values = new Map<string, TypedValue>();
-  private last = "";
-  private size = 0;
-  private mask: ((text: string) => string) | undefined;
-
-  add(text: string, sensitive: boolean): void {
-    for (const line of text.split(/[\r\n]+/)) {
-      for (let start = 0; start < line.length; start += CHUNK) {
-        this.addValue(line.slice(start, start + CHUNK).trim(), sensitive);
-      }
-    }
-    for (const draft of [true, false]) {
-      for (const [value, entry] of this.values) {
-        if (this.size <= MAX_TYPED_CHARS) return;
-        if (entry.draft === draft) this.delete(value);
-      }
-    }
-  }
-
-  hide(text: string): string {
-    this.mask ??= this.createMask();
-    return this.mask(text);
-  }
-
-  clear(): void {
-    this.values.clear();
-    this.last = "";
-    this.size = 0;
-    this.mask = undefined;
-  }
-
-  private addValue(value: string, sensitive: boolean): void {
-    const previous = this.last;
-    this.last = value;
-    this.mask = undefined;
-    const isShort = !isLongEnough(value);
-    if (isShort && !(sensitive && value.length >= MIN_SENSITIVE_LENGTH)) return;
-    const entry = this.values.get(previous);
-    if (entry && previous !== value && value.startsWith(previous)) entry.draft = true;
-    this.delete(value);
-    this.values.set(value, { isShort, draft: false });
-    this.size += value.length;
-  }
-
-  private delete(value: string): void {
-    if (this.values.delete(value)) this.size -= value.length;
-    this.mask = undefined;
-  }
-
-  private createMask(): (text: string) => string {
-    const newestFirst = [...this.values].reverse();
-    const long = maskValues(
-      newestFirst.filter(([, { isShort }]) => !isShort).map(([value]) => value),
-    );
-    const short = newestFirst.filter(([, { isShort }]) => isShort).map(([value]) => value);
-    // A page can complain after the first letter.
-    if (this.last) short.push(this.last);
-    if (short.length === 0) return long;
-    const escaped = short.map((value) => value.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"));
-    const words = new RegExp(
-      `(?<![\\p{L}\\p{N}_])(?:${escaped.join("|")})(?![\\p{L}\\p{N}_])`,
-      "gu",
-    );
-    return (text) => long(text).replace(words, SECRET_MASK);
-  }
-}

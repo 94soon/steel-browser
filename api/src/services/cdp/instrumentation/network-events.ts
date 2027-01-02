@@ -29,12 +29,17 @@ export function attachNetworkEvents(
   const logBodies = options?.dangerouslyLogRequestDetails === true;
 
   // Track request metadata by requestId for use in loadingFailed (url, method) and loadingFinished (mimeType)
-  const requestMeta = new Map<string, { url: string; method: string; mimeType?: string }>();
+  const requestMeta = new Map<
+    string,
+    { url: string; method: string; mimeType?: string; isPage?: true }
+  >();
 
   session.on("Network.requestWillBeSent", (event: Protocol.Network.RequestWillBeSentEvent) => {
     requestMeta.set(event.requestId, {
       url: event.request.url,
       method: event.request.method,
+      // The main frame of a page has the same ID as the page.
+      ...(event.type === "Document" && event.frameId === pageId && { isPage: true }),
     });
 
     logger.record({
@@ -65,12 +70,14 @@ export function attachNetworkEvents(
       url: string;
       method?: string;
       mimeType?: string;
+      isPage?: boolean;
       headers?: Record<string, string>;
     } = {
       status: event.response.status,
       url: event.response.url,
       method: meta?.method,
       mimeType: event.response.mimeType,
+      isPage: meta?.isPage,
     };
 
     if (logBodies && event.response.headers) {
@@ -120,7 +127,7 @@ export function attachNetworkEvents(
   });
 
   session.on("Network.loadingFailed", (event: Protocol.Network.LoadingFailedEvent) => {
-    const { url, method } = requestMeta.get(event.requestId) ?? {};
+    const { url, method, isPage } = requestMeta.get(event.requestId) ?? {};
     const reason = event.blockedReason ?? event.corsErrorStatus?.corsError;
     requestMeta.delete(event.requestId);
 
@@ -134,6 +141,7 @@ export function attachNetworkEvents(
         url,
         method,
         canceled: event.canceled,
+        isPage,
       },
     });
   });

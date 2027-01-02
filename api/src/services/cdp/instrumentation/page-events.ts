@@ -8,40 +8,16 @@ import { describeException, formatLocation, serializeRemoteObject } from "./util
 export interface AttachPageEventsOptions extends AttachNetworkEventsOptions {}
 
 /**
- * Attach page-level event listeners. The caller must pass an already-enabled
- * CDP session (with Network, Runtime, Log domains enabled) so that all
- * listeners share a single session per target.
+ * Records what the scripts and requests of a page do, or those of a frame that Chrome keeps apart
+ * because it is from another site. `pageId` is that of the whole page.
  */
-export async function attachPageEvents(
-  page: Page,
+export function attachDocumentEvents(
   session: CDPSession,
   logger: BrowserLogger,
+  pageId: string,
   targetType: TargetType,
   options?: AttachPageEventsOptions,
-): Promise<void> {
-  const pageId = (page.target() as any)._targetId as string;
-
-  // navigation
-  page.on("framenavigated", (frame) => {
-    if (frame.parentFrame()) return;
-    logger.record({
-      type: BrowserEventType.Navigation,
-      timestamp: new Date().toISOString(),
-      pageId,
-      targetType,
-      navigation: { url: frame.url() },
-    });
-  });
-
-  // initial page
-  logger.record({
-    type: BrowserEventType.Navigation,
-    timestamp: new Date().toISOString(),
-    pageId,
-    targetType,
-    navigation: { url: page.url() },
-  });
-
+): void {
   // This fires for ALL page-target requests including form POST navigations,
   // unlike Puppeteer's page.on("request") which depends on Fetch interception.
   attachNetworkEvents(session, logger, pageId, targetType, options);
@@ -82,6 +58,44 @@ export async function attachPageEvents(
       error: describeException(event.exceptionDetails),
     });
   });
+}
+
+/**
+ * Attach page-level event listeners. The caller must pass an already-enabled
+ * CDP session (with Network, Runtime, Log domains enabled) so that all
+ * listeners share a single session per target.
+ */
+export async function attachPageEvents(
+  page: Page,
+  session: CDPSession,
+  logger: BrowserLogger,
+  targetType: TargetType,
+  options?: AttachPageEventsOptions,
+): Promise<void> {
+  const pageId = (page.target() as any)._targetId as string;
+
+  // navigation
+  page.on("framenavigated", (frame) => {
+    if (frame.parentFrame()) return;
+    logger.record({
+      type: BrowserEventType.Navigation,
+      timestamp: new Date().toISOString(),
+      pageId,
+      targetType,
+      navigation: { url: frame.url() },
+    });
+  });
+
+  // initial page
+  logger.record({
+    type: BrowserEventType.Navigation,
+    timestamp: new Date().toISOString(),
+    pageId,
+    targetType,
+    navigation: { url: page.url() },
+  });
+
+  attachDocumentEvents(session, logger, pageId, targetType, options);
 
   page.on("error", (err) => {
     logger.record({
