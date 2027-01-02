@@ -9,7 +9,10 @@ import { ChromeWatch } from "./chrome-watch.js";
 import { dockerRunner } from "./runners/from-config.js";
 import { SqliteSessionStore } from "./session-store.js";
 import { SessionManager } from "./sessions.js";
-import { pino } from "pino";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { destination, multistream, pino } from "pino";
+import { LogFile } from "./log-file.js";
 
 /** Together with the time to end a browser that is starting, less than Docker's grace period. */
 const MAX_DRAIN_MS = 25_000;
@@ -22,7 +25,18 @@ try {
   process.exit(1);
 }
 
-const log = pino();
+const logFile =
+  config.STATE_DIR && new LogFile(join(config.STATE_DIR, "logs", `${config.INSTANCE_NAME}.log`));
+const log = pino(
+  {},
+  multistream([{ stream: destination(1) }, ...(logFile ? [{ stream: logFile }] : [])]),
+);
+// Written by the Dockerfile.
+const commit = await readFile(new URL("../COMMIT", import.meta.url), "utf8").catch(() => "");
+log.info({ commit: commit.trim() || "unknown" }, "Starting");
+// Node.js still stops with an error after this.
+process.on("uncaughtExceptionMonitor", (error) => log.fatal({ err: error }, "Crashed"));
+
 const runner = await dockerRunner(config);
 const store = config.STATE_DIR
   ? new SqliteSessionStore(config.STATE_DIR, config.INSTANCE_NAME)
