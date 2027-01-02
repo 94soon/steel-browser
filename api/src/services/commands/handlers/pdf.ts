@@ -5,7 +5,7 @@ import type { Download } from "../downloads.js";
 import { CommandError } from "../errors.js";
 import { checkUrl } from "../policy.js";
 import type { CommandResult } from "../records.js";
-import type { Tab } from "../tabs.js";
+import { withoutFragment, type Tab } from "../tabs.js";
 import {
   activate,
   ending,
@@ -83,7 +83,7 @@ async function picture(ctx: Context, download: Download, page: number) {
   try {
     // Chrome draws nothing in a tab that is behind another one.
     await activate(ctx, view.tab);
-    if (download.password === undefined && (await view.viewer.locked())) {
+    if (await inTime(ctx, download, view.viewer.locked())) {
       keep = true;
       throw await locked(ctx, download);
     }
@@ -141,10 +141,15 @@ async function current(ctx: Context, tabId?: string): Promise<Download> {
   // A link that opens a new tab turns into a download only when the site answers.
   const opening = () => tabs.opening(ctx.limits.navigationTimeoutMs);
   await sleep(ctx, ctx.limits.navigationTimeoutMs, () => !opening(), DOWNLOAD_POLL_MS);
-  const latest = downloads.latest();
   const open = tabs.list().filter((tab) => !tab.crashed && !tab.blocking);
   const tab = tabId ? tabFor(ctx, tabId) : open.length === 1 ? open[0] : undefined;
-  if (tab && !(latest && latest.startedAt > tab.committedAt)) {
+  const latest = downloads.latest();
+  // What another tab downloaded says nothing about a tab that was asked for by name.
+  const later = tabId ? downloads.latest(tab!.targetId) : latest;
+  if (later && tab && later.startedAt > tab.committedAt) {
+    return later;
+  }
+  if (tab) {
     const found = pdfs.of(tab) ?? (await embedded(ctx, tab));
     if (found) {
       return found;
@@ -175,7 +180,7 @@ async function embedded(ctx: Context, tab: Tab): Promise<Download | undefined> {
     (element) =>
       element.url &&
       (element.type === "application/pdf" ||
-        tab.framedPdfs.has(element.url.replace(/#.*/s, "")) ||
+        tab.framedPdfs.has(withoutFragment(element.url)) ||
         /^data:application\/pdf|^https?:[^?#]*\.pdf([?#]|$)/i.test(element.url)),
   )?.url;
   if (!url) {

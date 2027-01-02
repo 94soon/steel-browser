@@ -4,7 +4,7 @@ import { CommandError } from "../errors.js";
 import type { CommandResult } from "../records.js";
 import { failed } from "../results.js";
 import { STEP_MS } from "../session.js";
-import { ending, pdfsShown, type Context } from "./context.js";
+import { ending, pdfsShown, sleep, type Context } from "./context.js";
 import {
   check,
   dialog,
@@ -35,6 +35,8 @@ export {
 } from "./context.js";
 export { observe } from "./pages.js";
 
+const DOWNLOAD_START_MS = 500;
+
 const SETTLES = new Set([
   "click",
   "type",
@@ -58,10 +60,11 @@ export async function execute(ctx: Context, command: Command): Promise<CommandRe
   const before = SETTLES.has(command.command) ? ctx.active.tabs.ids() : undefined;
   const since = Date.now();
   const mark = ctx.active.downloads.mark();
+  const vanished = ctx.active.tabs.countVanished();
   try {
     const result = await dispatch(ctx, command);
     return result.ok && before
-      ? await arrivals(ctx, before, mark, await settle(ctx, result, since))
+      ? await arrivals(ctx, before, { mark, vanished }, await settle(ctx, result, since))
       : result;
   } catch (error) {
     return failed(error, ctx.job.touched ? "unknown" : "none");
@@ -73,18 +76,27 @@ export async function execute(ctx: Context, command: Command): Promise<CommandRe
 async function arrivals(
   ctx: Context,
   before: ReadonlySet<string>,
-  mark: number,
+  { mark, vanished }: { mark: number; vanished: number },
   result: CommandResult,
 ): Promise<CommandResult> {
   if (!result.ok) {
     return result;
   }
-  await pdfsShown(ctx, ctx.active.downloads.since(mark));
-  const opened = await ctx.active.tabs.openedSince(before, STEP_MS, () => ending(ctx));
+  const { downloads, tabs } = ctx.active;
+  const arrived = () => tabs.openedSince(before, STEP_MS, () => ending(ctx));
+  let opened = await arrived();
+  if (tabs.countVanished() > vanished) {
+    await sleep(ctx, DOWNLOAD_START_MS, () => downloads.since(mark).length > 0, 10);
+  }
+  if (downloads.since(mark).length > 0) {
+    // A PDF gets a new tab when Chrome closed the one that its link opened.
+    await pdfsShown(ctx, downloads.since(mark));
+    opened = await arrived();
+  }
   return {
     ...result,
     ...(opened.length > 0 ? { opened } : {}),
-    ...describeDownloads(ctx.active.downloads.since(mark)),
+    ...describeDownloads(downloads.since(mark)),
   };
 }
 

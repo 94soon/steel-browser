@@ -72,8 +72,8 @@ export class Downloads {
     return [...this.items.values()].find((item) => !item.taken);
   }
 
-  latest(): Download | undefined {
-    return [...this.items.values()].at(-1);
+  latest(frameId?: string): Download | undefined {
+    return [...this.items.values()].findLast((item) => !frameId || item.frameId === frameId);
   }
 
   private readonly onStarted = (event: Protocol.Browser.DownloadWillBeginEvent) => {

@@ -23,6 +23,7 @@ const LINKS = `<!doctype html><title>Links</title>
   <a href="/bill.pdf">Bill</a>
   <a href="/attached.pdf">Attached</a>
   <a href="/bill.pdf" target="_blank">Bill in a new tab</a>
+  <a href="/attached.pdf" target="_blank">Attached in a new tab</a>
   <a href="/late.pdf" target="_blank">Late</a>`;
 
 const PASSWORD = "k7-open-sesame";
@@ -61,6 +62,10 @@ describe("downloads", () => {
           return send("application/pdf", pdf([["Salary"]], { password: PASSWORD }));
         case "/embeds":
           return send("text/html", '<h1>Order</h1><iframe src="/papers/1706.03762"></iframe>');
+        case "/moved":
+          return response.writeHead(302, { location: "/papers/1706.03762" }).end();
+        case "/embeds-moved":
+          return send("text/html", '<iframe src="/moved"></iframe>');
         case "/embeds-blob":
           return send("text/html", EMBEDS_BLOB);
         case "/papers/1706.03762":
@@ -213,6 +218,46 @@ describe("downloads", () => {
     expect((await browser.pages()).map((page) => page.url())).toEqual([`${base}/`]);
   });
 
+  test("a PDF in a new tab gets a tab, unless the site wants it saved", async () => {
+    const [, bill, attached] = await run(...[open("/"), click("Bill in a new tab")], {
+      ...click("Attached in a new tab"),
+      tab: "t1",
+    });
+    const [tab] = bill!.opened as string[];
+    expect(attached).toMatchObject({ ok: true, downloads: [{ file: "attached.pdf" }] });
+    expect(attached!.opened).toBeUndefined();
+    const [shown, other] = await run(read({ tab }), read({ tab: "t1" }));
+    expect(shown!.value).toContain("Total 1,234");
+    expect(other!.value).toContain("Attached");
+  });
+
+  test("the site answers again for a PDF on show, which stays if nothing replaces it", async () => {
+    await run(open("/bill.pdf#page=2"));
+    bill = "Total 5,678";
+    const [reloaded, newer, , kept] = await run(
+      ...[
+        { command: "reload" },
+        read(),
+        open("/attached.pdf"),
+        read({ picture: true, file: "f-2" }),
+      ],
+    );
+    expect(reloaded).toMatchObject({ url: `${base}/bill.pdf`, downloads: [{ id: "f-2" }] });
+    expect(newer!.value).toContain("Total 5,678");
+    expect(kept).toMatchObject({ ok: true });
+  });
+
+  test("goes back to a PDF that only the page had", async () => {
+    await run(open("/embeds-blob"), { command: "wait", ms: 300 });
+    const [page] = await browser.pages();
+    await page!.evaluate(`location.href = document.querySelector("embed").src`);
+    await page!.waitForSelector("canvas");
+    const shown = page!.url();
+    const [, back, text] = await run(open("/"), { command: "back" }, read());
+    expect(back).toMatchObject({ ok: true, url: shown });
+    expect(text!.value).toContain("Total 1,234");
+  });
+
   test("returns a page as a picture, whether a tab shows the PDF or not", async () => {
     const [, shown, , hidden] = await run(
       ...[open("/bill.pdf"), read({ picture: true, page: 2 })],
@@ -241,6 +286,8 @@ describe("downloads", () => {
     await page!.type("input", PASSWORD);
     await page!.keyboard.press("Enter");
     await page!.waitForSelector("canvas");
+    await page!.reload();
+    await page!.waitForSelector("canvas");
     const results = await run(read(), open("/"), read({ picture: true, file: "f-1" }));
     expect(results).toMatchObject([{ value: "[Page 1]\nSalary" }, { ok: true }, { ok: true }]);
     expect(JSON.stringify(results)).not.toContain(PASSWORD);
@@ -248,6 +295,7 @@ describe("downloads", () => {
 
   test.each([
     ["/embeds", "Attention"],
+    ["/embeds-moved", "Attention"],
     ["/embeds-blob", "Total 1,234"],
   ])("reads the PDF inside %s, and leaves the page as it is", async (path, value) => {
     const [, , , text] = await run(

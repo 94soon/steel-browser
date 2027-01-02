@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
 import { PdfViewer } from "../pdf/viewer.js";
 import type { Download } from "./downloads.js";
-import type { Tab, TabRegistry } from "./tabs.js";
+import { withoutFragment, type Tab, type TabRegistry } from "./tabs.js";
 
 const HEADER_BYTES = 1024;
 
@@ -20,6 +20,9 @@ interface View {
 export class PdfTabs {
   private readonly views = new Map<Tab, View>();
   private readonly decisions = new WeakMap<Download, Promise<boolean>>();
+
+  /** The PDFs at addresses that only their viewer can answer. */
+  private readonly addresses = new Map<string, Download>();
 
   constructor(private readonly tabs: TabRegistry) {}
 
@@ -40,12 +43,13 @@ export class PdfTabs {
   /** Chrome may report the download before the answer that led to it. */
   private async decide(download: Download): Promise<boolean> {
     for (const until = Date.now() + ANSWER_MS; Date.now() < until; await setTimeout(POLL_MS)) {
-      if (this.tabs.hasVanished(download.frameId)) {
-        return true;
-      }
-      const answer = this.tabs.byTargetId(download.frameId)?.answer;
-      if (answer?.url === download.url) {
+      const vanished = this.tabs.vanishedWith(download.frameId);
+      const answer = vanished ?? this.tabs.byTargetId(download.frameId)?.answer;
+      if (answer?.url === withoutFragment(download.url)) {
         return answer.pdf && !answer.attachment;
+      }
+      if (vanished !== undefined) {
+        return true;
       }
     }
     return false;
@@ -57,7 +61,12 @@ export class PdfTabs {
       return;
     }
     const tab = this.tabs.byTargetId(download.frameId);
-    if (!tab || tab.committedAt <= download.startedAt) {
+    // A tab that somebody closed isn't opened again.
+    if (
+      tab
+        ? tab.committedAt <= download.startedAt
+        : this.tabs.vanishedWith(download.frameId) !== undefined
+    ) {
       await this.open(download, tab);
     }
   }
@@ -70,8 +79,28 @@ export class PdfTabs {
     return [...this.views.values()].find((view) => view.download === download);
   }
 
-  /** Opens a tab for it if none is given. */
-  async open(download: Download, tab?: Tab): Promise<View> {
+  /** The PDF that only a viewer can show at this address. */
+  at(address: string): Download | undefined {
+    return this.addresses.get(address);
+  }
+
+  /** Lets the site answer while the tab loads a page, even at the address of the PDF on show. */
+  async letThrough<T>(tab: Tab, load: () => Promise<T>): Promise<T> {
+    const viewer = this.views.get(tab)?.viewer;
+    viewer?.letThrough(true);
+    try {
+      return await load();
+    } finally {
+      viewer?.letThrough(false);
+    }
+  }
+
+  /** Opens a tab for it if none is given. `again` goes to an address that showed it before. */
+  async open(
+    download: Download,
+    tab?: Tab,
+    again?: { address: string; go: () => Promise<unknown> },
+  ): Promise<View> {
     const place = tab ?? (await this.tabs.create());
     await this.close(place);
     try {
@@ -82,6 +111,7 @@ export class PdfTabs {
           path: download.path!,
           name: download.file,
           password: download.password,
+          address: again?.address,
         },
         {
           unlocked: (password) => {
@@ -93,7 +123,11 @@ export class PdfTabs {
             }
           },
         },
+        again?.go,
       );
+      if (viewer.invented) {
+        this.addresses.set(viewer.address, download);
+      }
       const view = { tab: place, download, viewer };
       this.views.set(place, view);
       return view;

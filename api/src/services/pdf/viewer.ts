@@ -24,8 +24,10 @@ const OPEN_MS = 10_000;
 
 const PICTURE_SIDE = 1_500;
 
-const STATE = `new Promise((resolve) => {
-  const look = () => globalThis.pdfViewer ? resolve(pdfViewer.ready) : setTimeout(look, 20);
+const LOCKED = `new Promise((resolve) => {
+  const look = () => globalThis.pdfViewer
+    ? resolve(pdfViewer.ready.then(() => pdfViewer.locked))
+    : setTimeout(look, 20);
   look();
 })`;
 
@@ -35,6 +37,8 @@ export interface ViewedPdf {
   path: string;
   name: string;
   password?: string;
+  /** Where a viewer showed it before, if the browser had no address that a site can answer. */
+  address?: string;
 }
 
 /** Without data, the PDF has no such page. */
@@ -49,10 +53,13 @@ export interface PagePicture {
  * no request: this answers all of them, from the saved file and from pdf.js.
  */
 export class PdfViewer {
-  private readonly base = `https://pdf-${randomBytes(8).toString("hex")}.invalid/`;
+  /** Whether only this viewer can answer the address. */
+  readonly invented: boolean;
+  readonly address: string;
+  private readonly base: string;
   private readonly binding = `unlocked_${randomBytes(8).toString("hex")}`;
-  private readonly address: string;
   private closed = false;
+  private through = false;
 
   private constructor(
     private readonly page: Page,
@@ -62,9 +69,13 @@ export class PdfViewer {
     private readonly pdf: ViewedPdf,
     private readonly events: { unlocked(password: string): void; closed(): void },
   ) {
-    this.address = /^https?:/.test(pdf.url)
-      ? pdf.url.replace(/#.*/s, "")
-      : `${this.base}${encodeURIComponent(pdf.name)}`;
+    this.invented = !/^https?:/.test(pdf.url);
+    this.base = pdf.address
+      ? new URL("/", pdf.address).href
+      : `https://pdf-${randomBytes(8).toString("hex")}.invalid/`;
+    this.address = this.invented
+      ? pdf.address ?? `${this.base}${encodeURIComponent(pdf.name)}`
+      : pdf.url.replace(/#.*/s, "");
   }
 
   /** Resolves when the first page or the question for a password can be drawn. */
@@ -72,6 +83,7 @@ export class PdfViewer {
     page: Page,
     pdf: ViewedPdf,
     events: { unlocked(password: string): void; closed(): void },
+    go?: () => Promise<unknown>,
   ): Promise<PdfViewer> {
     const file = await open(pdf.path);
     let viewer: PdfViewer | undefined;
@@ -79,7 +91,7 @@ export class PdfViewer {
       const { size } = await file.stat();
       const session = await page.createCDPSession();
       viewer = new PdfViewer(page, session, file, size, pdf, events);
-      await viewer.show();
+      await viewer.show(go);
       return viewer;
     } catch (error) {
       await (viewer ? viewer.close() : file.close());
@@ -87,15 +99,25 @@ export class PdfViewer {
     }
   }
 
+  /** Whether it needs a password that the user has not typed yet. */
   async locked(): Promise<boolean> {
-    return (await this.evaluate<string>(STATE)) === "locked";
+    const locked = await this.evaluate<boolean>(LOCKED);
+    if (locked && this.pdf.password !== undefined) {
+      await this.evaluate(`pdfViewer.unlock(${JSON.stringify(this.pdf.password)})`);
+      return false;
+    }
+    return locked;
+  }
+
+  /** Whether the site answers the address itself for now. */
+  letThrough(through: boolean) {
+    this.through = through;
   }
 
   picture(page: number, maxLength: number): Promise<PagePicture> {
     return this.evaluate(`pdfViewer.picture(${page}, ${PICTURE_SIDE}, ${maxLength})`);
   }
 
-  /** Lets the tab load its address again itself. */
   async close() {
     if (this.closed) {
       return;
@@ -108,14 +130,20 @@ export class PdfViewer {
   }
 
   private readonly onNavigated = (frame: Frame) => {
-    if (!frame.parentFrame() && frame.url().replace(/#.*/s, "") !== this.address) {
+    if (frame.parentFrame()) {
+      return;
+    }
+    if (frame.url().replace(/#.*/s, "") !== this.address) {
       void this.close();
+    } else {
+      // The user reloaded it. The password is known if they typed it before.
+      void this.locked().catch(() => undefined);
     }
   };
 
   private readonly onClosed = () => void this.close();
 
-  private async show() {
+  private async show(go?: () => Promise<unknown>) {
     const { session, page } = this;
     session.on("Fetch.requestPaused", (event) => {
       // A request that ended, such as one of a closed tab, can't be answered any more.
@@ -123,6 +151,7 @@ export class PdfViewer {
     });
     session.on("Runtime.bindingCalled", ({ name, payload }) => {
       if (name === this.binding) {
+        this.pdf.password = payload;
         this.events.unlocked(payload);
       }
     });
@@ -140,12 +169,10 @@ export class PdfViewer {
       }),
     ]);
     page.on("close", this.onClosed);
-    await page.goto(this.address, { waitUntil: "domcontentloaded", timeout: OPEN_MS });
+    await (go?.() ?? page.goto(this.address, { waitUntil: "domcontentloaded", timeout: OPEN_MS }));
     page.on("framenavigated", this.onNavigated);
     await session.send("Network.setBypassServiceWorker", { bypass: false });
-    if ((await this.locked()) && this.pdf.password !== undefined) {
-      await this.evaluate(`pdfViewer.unlock(${JSON.stringify(this.pdf.password)})`);
-    }
+    await this.locked();
   }
 
   private async answer({ requestId, request }: Protocol.Fetch.RequestPausedEvent) {
@@ -162,6 +189,9 @@ export class PdfViewer {
         body: body.toString("base64"),
       });
     if (request.url.replace(/#.*/s, "") === this.address) {
+      if (this.through) {
+        return this.session.send("Fetch.continueRequest", { requestId });
+      }
       return reply("text/html; charset=utf-8", await this.html(), {
         "content-security-policy": this.policy(),
         "referrer-policy": "no-referrer",

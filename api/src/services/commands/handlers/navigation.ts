@@ -5,12 +5,14 @@ import type { CommandResult } from "../records.js";
 import { errorInfo } from "../results.js";
 import { clientOf, type Tab } from "../tabs.js";
 import {
+  arrive,
   arriveOrDownload,
   crashedTab,
   dialogNote,
   ending,
   goto,
   halted,
+  load,
   navigationDone,
   sleep,
   tabFor,
@@ -91,7 +93,7 @@ export async function history(
   checkUrl(entry.url);
   const inFrame = entry.url === entries[currentIndex]?.url;
   touch(ctx);
-  const arrived = await arriveOrDownload(ctx, tab, entry.url, () =>
+  const go = () =>
     Promise.all([
       page
         .waitForNavigation({
@@ -104,8 +106,13 @@ export async function history(
           }
         }),
       session.send("Page.navigateToHistoryEntry", { entryId: entry.id }),
-    ]),
-  );
+    ]);
+  const pdf = ctx.active.pdfs.at(entry.url);
+  if (pdf) {
+    await load(ctx, tab, ctx.active.pdfs.open(pdf, tab, { address: entry.url, go }));
+    return { ok: true, effect: "applied", navigated: true, url: entry.url };
+  }
+  const arrived = await arriveOrDownload(ctx, tab, entry.url, go);
   return { ok: true, effect: "applied", navigated: true, ...arrived };
 }
 
@@ -116,9 +123,12 @@ export async function reload(ctx: Context, tabId: string | undefined): Promise<C
   const url = entries[currentIndex]?.url || page.url();
   checkUrl(url);
   touch(ctx);
-  const arrived = await arriveOrDownload(ctx, tab, url, () =>
-    page.reload({ waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
-  );
+  const again = () => page.reload({ waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs });
+  const { pdfs } = ctx.active;
+  // No site can answer an address that a viewer made up, so the viewer does.
+  const arrived = pdfs.at(url)
+    ? { url, ...(await arrive(ctx, tab, url, again)) }
+    : await pdfs.letThrough(tab, () => arriveOrDownload(ctx, tab, url, again));
   return { ok: true, effect: "applied", ...arrived };
 }
 

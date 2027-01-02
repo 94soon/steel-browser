@@ -62,6 +62,8 @@ export interface HeldKey {
   name?: string;
 }
 
+export const withoutFragment = (url: string) => url.replace(/#.*/s, "");
+
 function targetIdOf(target: Target): string {
   return (target as unknown as { _targetId: string })._targetId;
 }
@@ -81,10 +83,21 @@ function connectionOf(browser: Browser): Connection | null {
 }
 
 /** What the site answered when the tab last asked for a page. */
-interface Answer {
+export interface Answer {
   url: string;
   pdf: boolean;
   attachment: boolean;
+}
+
+function answerOf({ response }: Protocol.Network.ResponseReceivedEvent): Answer {
+  const disposition = Object.entries(response.headers).find(
+    ([name]) => name.toLowerCase() === "content-disposition",
+  )?.[1];
+  return {
+    url: withoutFragment(response.url),
+    pdf: response.mimeType === "application/pdf",
+    attachment: /^\s*attachment/i.test(disposition ?? ""),
+  };
 }
 
 interface Navigation {
@@ -119,7 +132,12 @@ export class Tab {
   private navigation: Navigation | null = null;
   private dialogType: string | null = null;
   private readonly requests = new Map<string, number>();
+  /** What each frame asked for before the site redirected it. */
+  private readonly asked = new Map<string, string>();
   private readonly onRequest = (event: Protocol.Network.RequestWillBeSentEvent) => {
+    if (event.type === "Document" && !event.redirectResponse) {
+      this.asked.set(event.requestId, event.request.url);
+    }
     if (event.type && WATCHED_REQUESTS.has(event.type)) {
       if (this.requests.size >= MAX_TRACKED_REQUESTS) {
         this.requests.delete(this.requests.keys().next().value!);
@@ -131,15 +149,12 @@ export class Tab {
     if (event.type !== "Document") {
       return;
     }
-    const { url, mimeType, headers } = event.response;
-    const pdf = mimeType === "application/pdf";
+    const answer = answerOf(event);
     if (event.frameId === this.targetId) {
-      const disposition = Object.entries(headers).find(
-        ([name]) => name.toLowerCase() === "content-disposition",
-      )?.[1];
-      this.answer = { url, pdf, attachment: /^\s*attachment/i.test(disposition ?? "") };
-    } else if (pdf) {
-      this.framedPdfs.add(url);
+      this.answer = answer;
+    } else if (answer.pdf) {
+      this.framedPdfs.add(answer.url);
+      this.framedPdfs.add(withoutFragment(this.asked.get(event.requestId) ?? answer.url));
     }
   };
   private readonly onRequestDone = (event: { requestId: string }) => {
@@ -171,6 +186,7 @@ export class Tab {
       this.commits++;
       this.committedAt = Date.now();
       this.framedPdfs.clear();
+      this.asked.clear();
       if (this.navigation) {
         this.navigation.committed = true;
         this.navigation.loaderId = event.frame.loaderId;
@@ -625,13 +641,27 @@ export class TabRegistry {
   private readonly tabs = new Map<string, Tab>();
   private readonly byTarget = new Map<string, Tab>();
   private readonly arriving = new Map<string, number>();
-  /** Tabs that Chrome closed again because their address was a file. */
-  private readonly vanished = new Set<string>();
+  /** Tabs that Chrome closed again because their address was a file, and what the site answered. */
+  private readonly vanished = new Map<string, Answer | null>();
   private readonly onCreated = (target: Target) => {
     this.track(target);
   };
   private readonly onDestroyed = (target: Target) => {
     this.untrack(targetIdOf(target));
+  };
+  /** What the site answered to tabs that are not ready yet. They may vanish before they are. */
+  private readonly early = new Map<string, Answer>();
+  private readonly onAttached: Hook = (session) => {
+    if (this.arriving.size === 0) {
+      return;
+    }
+    // Puppeteer does the same, but too late for a tab that vanishes.
+    void session.send("Network.enable").catch(() => undefined);
+    session.on("Network.responseReceived", (event: Protocol.Network.ResponseReceivedEvent) => {
+      if (event.type === "Document" && event.frameId && this.arriving.has(event.frameId)) {
+        this.early.set(event.frameId, answerOf(event));
+      }
+    });
   };
   private readonly onArriving = ({ targetInfo }: Protocol.Target.TargetCreatedEvent) => {
     const elsewhere =
@@ -649,8 +679,9 @@ export class TabRegistry {
   };
   private readonly onGone = ({ targetId }: Protocol.Target.TargetDestroyedEvent) => {
     if (this.arriving.delete(targetId)) {
-      this.vanished.add(targetId);
+      this.vanished.set(targetId, this.early.get(targetId) ?? null);
     }
+    this.early.delete(targetId);
   };
 
   constructor(
@@ -674,6 +705,7 @@ export class TabRegistry {
     this.connection = connectionOf(browser);
     this.connection?.on("Target.targetCreated", this.onArriving);
     this.connection?.on("Target.targetDestroyed", this.onGone);
+    this.connection?.on(CDPSessionEvent.SessionAttached, this.onAttached);
     void this.learnDefaultContext(browser);
   }
 
@@ -684,7 +716,9 @@ export class TabRegistry {
     }
     this.connection?.off("Target.targetCreated", this.onArriving);
     this.connection?.off("Target.targetDestroyed", this.onGone);
+    this.connection?.off(CDPSessionEvent.SessionAttached, this.onAttached);
     this.arriving.clear();
+    this.early.clear();
     this.vanished.clear();
     this.connection = null;
     for (const tab of this.tabs.values()) {
@@ -734,8 +768,13 @@ export class TabRegistry {
     return this.byTarget.get(targetId);
   }
 
-  hasVanished(targetId: string): boolean {
-    return this.vanished.has(targetId);
+  /** The answer that a tab vanished with: null if it isn't known, undefined if no tab did. */
+  vanishedWith(targetId: string): Answer | null | undefined {
+    return this.vanished.get(targetId);
+  }
+
+  countVanished(): number {
+    return this.vanished.size;
   }
 
   list(): Tab[] {
@@ -840,6 +879,7 @@ export class TabRegistry {
       stop();
     }
     this.untrack(tab.targetId);
+    this.vanished.delete(tab.targetId);
   }
 
   private controlSession(): Promise<CDPSession> {
@@ -857,6 +897,8 @@ export class TabRegistry {
 
   private track(target: Target): Tab | undefined {
     this.arriving.delete(targetIdOf(target));
+    const early = this.early.get(targetIdOf(target)) ?? null;
+    this.early.delete(targetIdOf(target));
     if (
       target.type() !== "page" ||
       target.browserContext() !== this.browser?.defaultBrowserContext()
@@ -885,6 +927,7 @@ export class TabRegistry {
       this.host,
       this.events,
     );
+    tab.answer = early;
     this.tabs.set(tab.id, tab);
     this.byTarget.set(targetId, tab);
     const client = sessionOf(target);
@@ -898,7 +941,7 @@ export class TabRegistry {
       return;
     }
     if (tab.commits === 0) {
-      this.vanished.add(targetId);
+      this.vanished.set(targetId, tab.answer);
     }
     tab.close();
     this.byTarget.delete(targetId);

@@ -278,10 +278,10 @@ export interface Arrival {
 export async function goto(ctx: Context, tab: Tab, url: string): Promise<Arrival> {
   const page = await tab.navigable();
   touch(ctx);
-  // The address of a PDF on show is the site's again, which may have a newer file.
-  await ctx.active.pdfs.close(tab);
-  return arriveOrDownload(ctx, tab, url, () =>
-    page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
+  return ctx.active.pdfs.letThrough(tab, () =>
+    arriveOrDownload(ctx, tab, url, () =>
+      page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
+    ),
   );
 }
 
