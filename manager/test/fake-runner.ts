@@ -29,6 +29,8 @@ export class FakeRunner implements BrowserRunner {
   readonly connected: string[] = [];
   connectError?: Error;
   readonly revoked = new Set<string>();
+  /** What the next browsers report. */
+  chromeVersion = "156.0";
   startDelay: Promise<void> = Promise.resolve();
   exitOnStart?: string;
   stopError?: Error;
@@ -36,7 +38,7 @@ export class FakeRunner implements BrowserRunner {
 
   async start(spec: BrowserSpec): Promise<BrowserEndpoints> {
     await this.startDelay;
-    const browser = await fakeBrowser(spec);
+    const browser = await fakeBrowser(spec, this.chromeVersion);
     this.browsers.set(spec.sessionId, browser);
     if (this.exitOnStart) this.crash(spec.sessionId, this.exitOnStart);
     return browser.endpoints;
@@ -79,7 +81,7 @@ export class FakeRunner implements BrowserRunner {
   }
 }
 
-async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
+async function fakeBrowser(spec: BrowserSpec, chromeVersion: string): Promise<FakeBrowser> {
   const sockets = new WebSocketServer({ noServer: true });
   const server = http.createServer(async (request, response) => {
     let body = "";
@@ -91,7 +93,10 @@ async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
       response.end(JSON.stringify(value));
     };
     if (url === "/json/version") {
-      return reply({ webSocketDebuggerUrl: `ws://localhost/devtools/browser/${browser.chrome}` });
+      return reply({
+        Browser: `Chrome/${chromeVersion}`,
+        webSocketDebuggerUrl: `ws://localhost/devtools/browser/${browser.chrome}`,
+      });
     }
     if (request.headers["x-steel-api-token"] !== spec.env.API_TOKEN) {
       response.statusCode = 401;

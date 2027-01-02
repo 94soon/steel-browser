@@ -22,7 +22,7 @@ type Detail = {
 };
 
 /** The names of the limits, as in the rows below. */
-const closesBy = { idle: "Idle timeout", timeout: "Timeout" };
+const closesBy = { idle: "Idle timeout", timeout: "Timeout", chrome_update: "Chrome update" };
 
 const aiAccess = { on: "On", revoked: "Turned off", none: "None" };
 

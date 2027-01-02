@@ -12,6 +12,7 @@ import Fastify, {
 } from "fastify";
 import type { Actor, Authenticator, Principal } from "./auth.js";
 import type { ChromeWatch } from "./chrome-watch.js";
+import { z } from "zod";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
 import { shuttingDown, type SessionManager } from "./sessions.js";
@@ -68,6 +69,8 @@ interface AppOptions {
   loggerInstance?: FastifyBaseLogger;
   dashboardDir?: URL;
 }
+
+const switchSchema = z.object({ minutes: z.number().min(0).max(60).default(5) });
 
 const LINK: Actor = { via: "link" };
 const actor = ({ app }: Principal): Actor => ({ via: "api", ...(app && { app }) });
@@ -141,6 +144,22 @@ export async function buildApp({
       sessions.describe(sessions.get(request.principal, request.params.id)),
     );
 
+    // Closes the browsers with another Chrome than new ones get, after some minutes or at once.
+    api.post("/v1/chrome/switch", async (request) => {
+      const parsed = switchSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new ApiError(400, "invalid_request", "minutes: Send a number from 0 to 60.");
+      }
+      const version = await chrome?.installed();
+      if (!version) {
+        throw new ApiError(503, "chrome_unknown", "Can't tell which Chrome new browsers get.");
+      }
+      const { principal } = request;
+      const delayMs = parsed.data.minutes * 60_000;
+      const count = sessions.closeOtherChromes(principal, version, delayMs, actor(principal));
+      return { success: true, count };
+    });
+
     await api.register(async (bodyless) => {
       // These need no body, and some clients send an empty one marked as JSON.
       ignoreBodies(bodyless);
@@ -164,6 +183,10 @@ export async function buildApp({
         const session = sessions.get(request.principal, request.params.id);
         sessions.extend(session, actor(request.principal));
         return { success: true, ...sessions.describe(session) };
+      });
+      bodyless.post("/v1/chrome/switch/cancel", async (request) => {
+        sessions.keepOtherChromes(request.principal, actor(request.principal));
+        return { success: true };
       });
       bodyless.post("/v1/sessions/release", async (request) => {
         const released = await sessions.releaseAll(request.principal, actor(request.principal));
@@ -189,11 +212,17 @@ export async function buildApp({
         } else {
           throw new ApiError(404, "not_found", "Not found.");
         }
-        const { api: target } = sessions.liveEndpoints(session);
-        // The dashboard reads in the background, so reading doesn't keep a browser open.
-        if (request.method !== "GET") sessions.touch(session, actor(request.principal));
+        let endpoints;
+        if (request.method === "GET") {
+          // The dashboard reads in the background, so reading doesn't keep a browser open.
+          endpoints = sessions.liveEndpoints(session);
+        } else {
+          const work = sessions.beginWork(session, actor(request.principal));
+          endpoints = work.endpoints;
+          reply.raw.once("close", work.done);
+        }
         reply.hijack();
-        proxyRequest(request.raw, reply.raw, target, `/${rest.join("/")}${query}`);
+        proxyRequest(request.raw, reply.raw, endpoints.api, `/${rest.join("/")}${query}`);
       };
       bodyless.all("/v1/sessions/:id/*", forward);
     });

@@ -36,7 +36,8 @@ export interface BrowserInstance {
 export interface ChromeVersions {
   /** What a new browser gets. */
   installed: string;
-  newest: string;
+  /** Missing until it is known. */
+  newest?: string;
 }
 
 /**
@@ -62,6 +63,7 @@ export interface BrowserRunner {
 export interface ChromeSource {
   /** Changes when new browsers start from something else than before. */
   imageId(): Promise<string>;
+  installedChrome(): Promise<string>;
   /** Looks on the internet, which takes a while. */
-  chrome(): Promise<ChromeVersions>;
+  newestChrome(): Promise<string>;
 }

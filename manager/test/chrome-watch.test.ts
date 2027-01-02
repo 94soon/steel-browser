@@ -11,10 +11,11 @@ beforeEach(() => {
   watch = new ChromeWatch(
     {
       imageId: async () => source.image,
-      chrome: async () => {
+      installedChrome: async () => (source.image === "1" ? "156.0" : "157.0"),
+      newestChrome: async () => {
         source.looks += 1;
         if (source.offline) throw new Error("No internet");
-        return { installed: source.image === "1" ? "156.0" : "157.0", newest: source.newest };
+        return source.newest;
       },
     },
     pino({ level: "silent" }),

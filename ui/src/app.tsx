@@ -132,6 +132,7 @@ export function App() {
           pages={pages}
           narrow={narrow}
           selectedId={selected?.id}
+          onChanged={refresh}
           onSelect={show}
           onCollapse={() => (narrow ? setListOpen(false) : setRail("closed"))}
           onSignOut={

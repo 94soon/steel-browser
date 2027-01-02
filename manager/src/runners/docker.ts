@@ -5,7 +5,6 @@ import type {
   BrowserRunner,
   BrowserSpec,
   ChromeSource,
-  ChromeVersions,
 } from "./runner.js";
 
 const API_PORT = 3000;
@@ -236,21 +235,31 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
     );
   }
 
-  async chrome(): Promise<ChromeVersions> {
-    const name = `steel-chrome-check-${this.options.instanceName}`;
+  async installedChrome(): Promise<string> {
+    return this.chromeVersion("installed", "none", "chromium --version");
+  }
+
+  async newestChrome(): Promise<string> {
+    // The same sources that an update installs from, so this never promises one too early.
+    const script = "apt-get update -qq && apt-cache policy chromium | grep Candidate";
+    return this.chromeVersion("newest", "bridge", script);
+  }
+
+  /** Runs a script in the browser image for a moment, and reads the version that it prints. */
+  private async chromeVersion(kind: string, network: string, script: string): Promise<string> {
+    const name = `steel-chrome-${kind}-${this.options.instanceName}`;
     const remove = () =>
       this.request("DELETE", `/containers/${name}?force=1&v=1`, undefined, [404, 409]);
     await remove();
     await this.request("POST", `/containers/create?name=${name}`, {
       Image: this.options.image,
-      // The same sources that an update installs from, so this never promises one too early.
-      Entrypoint: ["sh", "-c", "apt-get update -qq && apt-cache policy chromium"],
+      Entrypoint: ["sh", "-c", script],
       Cmd: [],
       User: "0",
       Tty: true,
       // Not LABEL, because it belongs to no session.
       Labels: { [CHROME_LABEL]: this.options.instanceName },
-      HostConfig: { Memory: 512 * 1024 * 1024 },
+      HostConfig: { NetworkMode: network, Memory: 512 * 1024 * 1024 },
     });
     try {
       await this.request("POST", `/containers/${name}/start`);
@@ -259,12 +268,11 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
         `/containers/${name}/wait`,
       );
       const output = await this.request<string>("GET", `/containers/${name}/logs?stdout=1`);
-      const version = (label: string) => new RegExp(`${label}: ([\\d.]+)`).exec(output)?.[1];
-      const [installed, newest] = [version("Installed"), version("Candidate")];
-      if (StatusCode !== 0 || !installed || !newest) {
-        throw new Error(`Could not look for a new Chrome. ${output.trim().slice(-300)}`);
+      const version = /(?:Chromium|Candidate:) (\d[\d.]+)/.exec(output)?.[1];
+      if (StatusCode !== 0 || !version) {
+        throw new Error(`Could not read the ${kind} Chrome. ${String(output).trim().slice(-300)}`);
       }
-      return { installed, newest };
+      return version;
     } finally {
       await remove();
     }

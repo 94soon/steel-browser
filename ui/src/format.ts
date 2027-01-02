@@ -159,8 +159,14 @@ export function sessionPhase(session: Session): SessionPhase {
 }
 
 /** Rounds down, so that it never promises more time than there is. */
-export function formatRemaining({ remaining }: Session): string {
+export function formatRemaining(session: Session): string {
+  const { remaining, closesBecause } = session;
   if (remaining === undefined) return "Running";
+  const time = formatMinutesLeft(remaining);
+  return closesBecause === "chrome_update" ? `Chrome update · ${time}` : time;
+}
+
+function formatMinutesLeft(remaining: number): string {
   const minutes = Math.floor(remaining / 60_000);
   if (minutes < 1) return "Under 1 min left";
   if (minutes < 60) return `${minutes} min left`;
@@ -172,6 +178,7 @@ const endReasons: Record<string, string> = {
   released: "Released",
   timeout: "Timed out",
   idle: "Closed after no use",
+  chrome_update: "Closed for another Chrome",
   manager_shutdown: "Server shut down",
   start_failed: "Failed to start",
   browser_exited: "Browser closed or crashed",
@@ -192,6 +199,7 @@ const errorMessages: Record<string, string> = {
   start_failed: "The browser didn't start. Try again.",
   session_ended: "The session ended while it was starting.",
   shutting_down: "The server is restarting. Try again in a moment.",
+  chrome_unknown: "Can't tell which Chrome new browsers get. Try again in a moment.",
   longest_time_reached: "This browser can't stay open any longer.",
 };
 

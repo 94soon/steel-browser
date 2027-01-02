@@ -130,6 +130,8 @@
           revoked: "Access to this browser was turned off in the dashboard.",
           crashed: "This browser closed unexpectedly.",
           failed: "The browser did not open.",
+          forChrome: "Chrome update: ",
+          switched: "This browser was closed to switch to another version of Chrome.",
           underMinute: "Under 1 min left",
           minutes: (minutes) => `${minutes} min left`,
           hours: (hours, minutes) => `${hours} hr ${minutes} min left`,
@@ -149,6 +151,8 @@
           revoked: "관리 화면에서 이 브라우저의 접근을 끊었어요.",
           crashed: "브라우저가 예기치 않게 닫혔어요.",
           failed: "브라우저를 열지 못했어요.",
+          forChrome: "Chrome 교체: ",
+          switched: "다른 버전의 Chrome으로 바꾸려고 닫은 브라우저예요.",
           underMinute: "1분 안에 닫힘",
           minutes: (minutes) => `${minutes}분 남음`,
           hours: (hours, minutes) => `${hours}시간 ${minutes}분 남음`,
@@ -158,6 +162,7 @@
       const REASONS = {
         timeout: "timeout",
         idle: "idle",
+        chrome_update: "switched",
         revoked: "revoked",
         browser_exited: "crashed",
         unresponsive: "crashed",
@@ -179,6 +184,7 @@
       let message = "connecting";
       /** Until the browser closes if nobody uses it, in milliseconds. */
       let remaining;
+      let closesBecause;
       let inView = true;
       let wake = () => {};
 
@@ -190,9 +196,10 @@
       function remainingText() {
         if (state !== "live" || remaining === undefined) return "";
         const minutes = Math.floor(remaining / 60_000);
-        if (minutes < 1) return text.underMinute;
-        if (minutes < 60) return text.minutes(minutes);
-        return text.hours(Math.floor(minutes / 60), minutes % 60);
+        const reason = closesBecause === "chrome_update" ? text.forChrome : "";
+        if (minutes < 1) return reason + text.underMinute;
+        if (minutes < 60) return reason + text.minutes(minutes);
+        return reason + text.hours(Math.floor(minutes / 60), minutes % 60);
       }
 
       function render() {
@@ -259,7 +266,7 @@
             if (next.status === "retry") throw new Error("Not ready");
             backoff = 0;
             state = "live";
-            remaining = next.remaining;
+            ({ remaining, closesBecause } = next);
             if (next.image) {
               version = next.version;
               $("frame").src = `data:image/jpeg;base64,${next.image}`;

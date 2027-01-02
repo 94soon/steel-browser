@@ -534,9 +534,8 @@ export class BrowserTools {
   ): Promise<Result> {
     const { sessions } = this.options;
     const session = sessions.byKey(principal, key);
-    const endpoints = sessions.liveEndpoints(session);
-    sessions.touch(session, actor(principal));
-    const result = await call(endpoints, session.id);
+    const { endpoints, done } = sessions.beginWork(session, actor(principal));
+    const result = await call(endpoints, session.id).finally(done);
     // Steps can take minutes, and the access may have been turned off since.
     sessions.byKey(principal, key);
     sessions.touch(session, actor(principal));
@@ -557,7 +556,7 @@ export class BrowserTools {
         tabUrl: this.lastUrl.get(endpoints),
       });
       sessions.byKey(principal, key);
-      return { status: "live", remaining: sessions.remainingMs(session), ...frame };
+      return { status: "live", ...sessions.timeLeft(session), ...frame };
     } catch (error) {
       if (error instanceof ApiError && error.code === "access_revoked") {
         return { status: "ended", reason: "revoked" };
@@ -569,19 +568,20 @@ export class BrowserTools {
     }
   }
 
-  /** An AI that just used the browser can only run out of time, so this is not about no use. */
   private endsSoon(principal: Principal, key: string): { type: "text"; text: string }[] {
-    const session = this.options.sessions.findByKey(principal, key);
-    const left = (session?.expiresAt ?? 0) - Date.now();
-    if (session?.status !== "live" || left >= ENDS_SOON_MS) return [];
-    const minutes = Math.floor(left / 60_000);
+    const { sessions } = this.options;
+    const session = sessions.findByKey(principal, key);
+    if (session?.status !== "live") return [];
+    const { remaining, closesBecause } = sessions.timeLeft(session);
+    // The AI has just used it, so closing for no use is not a concern.
+    if (closesBecause === "idle" || remaining >= ENDS_SOON_MS) return [];
+    const minutes = Math.floor(remaining / 60_000);
     const time = minutes < 1 ? "less than a minute" : `${minutes} min`;
-    return [
-      {
-        type: "text",
-        text: `This browser closes in ${time}, even while it is used. Tell the user, who can add time in the dashboard, and finish the important steps first.`,
-      },
-    ];
+    const text =
+      closesBecause === "chrome_update"
+        ? `The user is closing this browser in ${time} to switch to another version of Chrome. Sign-ins and pages in it will be gone. Finish what can't wait, then open a new browser.`
+        : `This browser closes in ${time}, even while it is used. Tell the user, who can add time in the dashboard, and finish the important steps first.`;
+    return [{ type: "text", text }];
   }
 
   /** Records each call, and turns errors into something the AI can act on. */

@@ -1,4 +1,3 @@
-import { useId, useRef } from "react";
 import type { Session, SessionList } from "../api";
 import {
   formatEndReason,
@@ -9,7 +8,8 @@ import {
   type Tone,
 } from "../format";
 import type { OpenPage } from "../hooks";
-import { CrossIcon, InfoIcon, KeyIcon, RailIcon, WindowIcon } from "./icons";
+import { ChromeStatus } from "./chrome-status";
+import { CrossIcon, KeyIcon, RailIcon, WindowIcon } from "./icons";
 
 export type ApiStatus = "connecting" | "online" | "reconnecting" | "offline";
 
@@ -61,43 +61,6 @@ function SessionItem({
   );
 }
 
-/** Only says so, because the update builds an image, which the server can't do by itself. */
-function ChromeUpdate({ installed, newest }: { installed: string; newest: string }) {
-  const id = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-
-  return (
-    <>
-      <button
-        type="button"
-        className="rail-item"
-        aria-haspopup="dialog"
-        onClick={() => dialog.current?.showModal()}
-      >
-        <InfoIcon />
-        <span className="rail-item-label">New Chrome available</span>
-      </button>
-      <dialog ref={dialog} className="dialog" data-size="small" aria-labelledby={id}>
-        <div className="dialog-head">
-          <h2 id={id} className="dialog-title">
-            Chrome {newest} is available
-          </h2>
-          <p className="dialog-description">
-            New browsers use Chrome {installed}. To update, run ./update-chrome.sh in the manager
-            folder on the computer that runs this server. It tries the new Chrome first. Open
-            browsers stay open and keep the Chrome they have.
-          </p>
-        </div>
-        <div className="dialog-foot">
-          <button type="button" className="button" onClick={() => dialog.current?.close()}>
-            Close
-          </button>
-        </div>
-      </dialog>
-    </>
-  );
-}
-
 export function Rail({
   status,
   list,
@@ -107,6 +70,7 @@ export function Rail({
   onSelect,
   onCollapse,
   onSignOut,
+  onChanged,
 }: {
   status: ApiStatus;
   list: SessionList | undefined;
@@ -116,10 +80,9 @@ export function Rail({
   onSelect: (id: string) => void;
   onCollapse: () => void;
   onSignOut?: () => void;
+  onChanged: () => void;
 }) {
   const problem = problems[status];
-  const newChrome =
-    list?.chrome && list.chrome.installed !== list.chrome.newest ? list.chrome : undefined;
   const sessions = list?.sessions ?? [];
   const active = sessions.filter((session) => sessionPhase(session) !== "ended");
   const ended = sessions.filter((session) => sessionPhase(session) === "ended");
@@ -170,7 +133,7 @@ export function Rail({
           </div>
         )}
       </nav>
-      {(problem || onSignOut || newChrome) && (
+      {(problem || onSignOut || list?.chrome) && (
         <div className="rail-foot">
           {problem && (
             <div className="api-status" role="status" data-tone={problem.tone}>
@@ -178,7 +141,7 @@ export function Rail({
               {problem.label}
             </div>
           )}
-          {newChrome && <ChromeUpdate {...newChrome} />}
+          {list && <ChromeStatus list={list} onChanged={onChanged} />}
           {onSignOut && (
             <button type="button" className="rail-item" onClick={onSignOut}>
               <KeyIcon />
