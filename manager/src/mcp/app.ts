@@ -58,6 +58,8 @@ export async function buildMcpApp(options: McpAppOptions) {
     logController: new LogController({ disableRequestLogging: true }),
     genReqId: newRequestId,
     bodyLimit: 1024 * 1024,
+    // For sending a request, not for its answer. Strangers could hold connections open otherwise.
+    requestTimeout: 30_000,
     forceCloseConnections: true,
   });
   logFailures(app);
