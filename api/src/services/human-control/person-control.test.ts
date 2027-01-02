@@ -85,6 +85,22 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
   const type = (value: string, sites = confirmed) => person.input(targetId(), [text(value)], sites);
   const snapshot = async () => (await run({ command: "snapshot" })).results[0].snapshot as string;
 
+  const changedPixels = (...pictures: [string, string]) =>
+    page.evaluate(async (both) => {
+      const [a, b] = await Promise.all(
+        both.map(async (base64) => {
+          const bytes = Uint8Array.from(atob(base64), (letter) => letter.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes]));
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+          canvas.drawImage(bitmap, 0, 0);
+          return new Uint32Array(
+            canvas.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer,
+          );
+        }),
+      );
+      return a!.filter((pixel, index) => pixel !== b![index]).length;
+    }, pictures);
+
   test("the AI's work stops, and nothing more is read, done or shown", async () => {
     await open(`${SITE}/login`);
     const waiting = run({ command: "wait", text: "never", timeout: 20_000 }, { command: "reload" });
@@ -159,19 +175,23 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
     const picture = async () => (await run({ command: "screenshot" })).results[0].data as string;
     await open(`${SITE}/login`);
     const empty = await picture();
+    // Chrome may draw the edge of a button a little differently the next time.
+    const A_FEW = 10;
     await person.switchTo("person");
     await page.focus("#code");
     await type("482913");
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    const shown = await page.screenshot({ encoding: "base64" });
+    expect(await changedPixels(shown, empty)).toBeGreaterThan(5 * A_FEW);
     await person.switchTo("ai");
-    expect((await picture()) === empty).toBe(true);
+    expect(await changedPixels(await picture(), empty)).toBeLessThan(A_FEW);
     // The page itself looks as before.
     expect(await page.$eval("#code", (field) => field.getAttribute("style"))).toBeNull();
 
     await open(`${SITE}/qr`);
     const hidden = await picture();
     await page.$eval("canvas", (canvas) => canvas.remove());
-    expect((await picture()) === hidden).toBe(true);
+    expect(await changedPixels(await picture(), hidden)).toBeLessThan(A_FEW);
   });
 
   test("scripts and PDFs, which could show it, are refused from then on", async () => {
