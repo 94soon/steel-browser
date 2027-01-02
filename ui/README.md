@@ -40,10 +40,12 @@ The fonts are Inter and Geist Mono, both under the SIL Open Font License. The fo
 
 ## API types
 
-`src/client` holds types generated from `api/openapi/schemas.json`. Regenerate them after the API schema changes:
+The Zod schemas in `api/src/modules` are the source of the API. `api/openapi/schemas.json` is generated from them, and the types in `src/client` from that file. After a change to a schema, run this in the root folder and commit the result:
 
 ```bash
-npm run generate-api -w ui
+npm run generate
 ```
+
+GitHub runs `npm run check:generated`, which fails when the committed files don't match the code.
 
 The generator runs through `npx` at a pinned version, so it is not installed with the project. The script pins TypeScript for it too, because TypeScript 7 breaks the generator. `--prefix=/` makes npx install that TypeScript instead of reusing the project's copy, which the generator can't load. Prettier then formats the output.

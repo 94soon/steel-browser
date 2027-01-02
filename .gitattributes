@@ -3,3 +3,4 @@
 *.conf text eol=lf
 .husky/* text eol=lf
 ui/src/client/** linguist-generated
+api/openapi/schemas.json linguist-generated
