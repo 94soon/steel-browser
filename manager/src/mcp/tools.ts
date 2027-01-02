@@ -30,6 +30,11 @@ const VIEW_URI = "ui://steel-manager/live-view.html";
 const VIEWPORT = { width: 1280, height: 800 };
 /** Claude moves results of more than about 150,000 characters to a file. */
 const MAX_IMAGE = 130_000;
+/**
+ * How long a server that is being replaced waits for the steps that are running. Meanwhile it
+ * turns down everyone else, and the next server can fetch the result of longer ones.
+ */
+const MAX_STEPS_WAIT_MS = 3000;
 /** From then on, each answer says how long the browser stays open. */
 const ENDS_SOON_MS = 5 * 60_000;
 
@@ -175,6 +180,8 @@ export interface BrowserToolsOptions {
 export class BrowserTools {
   private readonly views: LiveViews;
   private readonly closed = new AbortController();
+  /** Aborted when nobody waits for running steps any more. */
+  private readonly left = new AbortController();
 
   private constructor(
     private readonly options: BrowserToolsOptions,
@@ -206,8 +213,9 @@ export class BrowserTools {
     return this.closed.signal;
   }
 
-  close(): void {
+  close(maxStepsWaitMs = MAX_STEPS_WAIT_MS): void {
     this.closed.abort();
+    setTimeout(() => this.left.abort(), maxStepsWaitMs).unref();
     this.views.close();
   }
 
@@ -259,6 +267,11 @@ export class BrowserTools {
           ).toISOString()} unless the user adds time in the dashboard.\n` +
           `If the user can't see the live view here, it is also at ${dashboardUrl} on the computer that runs the server.`;
         if (!url) return answer(`${head}\nThe page is empty. Call navigate.`);
+        if (this.left.signal.aborted) {
+          return answer(
+            `${head}\nThe page is empty, because the server is restarting. Call navigate in about 10 seconds.`,
+          );
+        }
         try {
           const execution = await run(controlKey, {
             commands: [{ command: "navigate", url }],
@@ -267,7 +280,11 @@ export class BrowserTools {
           return answer(`${head}\n${describeExecution(execution)}`);
         } catch (error) {
           // The browser is open, so its key must not get lost.
-          return answer(`${head}\nThe page did not open. ${explain(error)}`);
+          const restarting = error instanceof ApiError && error.code === "steps_running";
+          const why = restarting
+            ? "The server is restarting. Call read_page in about 10 seconds to see if the page opened."
+            : `The page did not open. ${explain(error)}`;
+          return answer(`${head}\n${why}`);
         }
       }),
     );
@@ -353,7 +370,9 @@ export class BrowserTools {
         if (!left) return report(execution);
         const rest = await run(args.browser_key, {
           commands: left.map(toCommand),
-          after: execution.next,
+          // What the AI hears if the server is replaced now depends on whether its own call can
+          // safely be sent again, and that takes an after value.
+          after: args.after && execution.next,
           observe: snapshot,
         });
         return report({ ...rest, results: [...execution.results.slice(0, -1), ...rest.results] });
@@ -561,14 +580,15 @@ export class BrowserTools {
     return this.use(principal, key, async (endpoints, session) => {
       const headers = { ...endpoints.api.headers, [REQUEST_ID_HEADER]: requestId };
       const api = { ...endpoints.api, headers };
-      const execution = await runCommands(api, session.id, request).catch(async (error) => {
-        if (!(error instanceof ApiError) || error.code !== "read_first") throw error;
-        // The AI would only have to ask for it, so it gets the page right away.
-        const page = await runCommands(api, session.id, {
-          commands: [{ command: "snapshot" }],
-        });
-        throw new ApiError(409, "read_first", `${error.message}\n${describeExecution(page)}`);
-      });
+      const execution = await runCommands(api, session.id, request, this.left.signal).catch(
+        async (error) => {
+          if (!(error instanceof ApiError) || error.code !== "read_first") throw error;
+          // The AI would only have to ask for it, so it gets the page right away.
+          const look = { commands: [{ command: "snapshot" }] };
+          const page = await runCommands(api, session.id, look, this.left.signal);
+          throw new ApiError(409, "read_first", `${error.message}\n${describeExecution(page)}`);
+        },
+      );
       execution.blockedSites = execution.blockedSites?.filter(sessions.isBlocked);
       // Without a look at the page, nothing is known about it.
       if (execution.observe || request.commands.some(({ command }) => command === "snapshot")) {

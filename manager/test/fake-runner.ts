@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import type {
   BrowserEndpoints,
   BrowserInstance,
+  BrowserOutput,
   BrowserRunner,
   BrowserSpec,
 } from "../src/runners/runner.js";
@@ -91,6 +92,12 @@ export class FakeRunner implements BrowserRunner {
 
   async unpause(sessionId: string): Promise<void> {
     this.browsers.get(sessionId)!.paused = false;
+  }
+
+  output: BrowserOutput = { stdout: "", stderr: "" };
+
+  async lastOutput(): Promise<BrowserOutput> {
+    return this.output;
   }
 
   async stop(sessionId: string): Promise<void> {

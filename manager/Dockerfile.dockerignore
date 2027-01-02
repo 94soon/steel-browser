@@ -4,6 +4,9 @@
 !package-lock.json
 !ui
 !manager
+!.git/HEAD
+!.git/refs
+!.git/packed-refs
 **/node_modules
 **/dist
 **/build

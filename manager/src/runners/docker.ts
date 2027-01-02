@@ -2,6 +2,7 @@ import http from "node:http";
 import type {
   BrowserEndpoints,
   BrowserInstance,
+  BrowserOutput,
   BrowserRunner,
   BrowserSpec,
   ChromeSource,
@@ -12,6 +13,7 @@ const CDP_PORT = 9223;
 const STOP_GRACE_SECONDS = 10;
 /** How much longer than its session a browser may run before it stops by itself. */
 const LIFETIME_MARGIN_SECONDS = 300;
+const OUTPUT_LINES = 200;
 const LABEL = "dev.steel-browser.manager";
 const SESSION_LABEL = `${LABEL}.session`;
 const CHROME_LABEL = `${LABEL}.chrome`;
@@ -67,6 +69,23 @@ class DockerError extends Error {
   ) {
     super(`Docker: ${message}`);
   }
+}
+
+/**
+ * Docker sends both outputs as one stream of blocks. Each has a header of 8 bytes: the output in
+ * the first one, and the length in the last four.
+ */
+export function splitOutput(stream: Buffer): BrowserOutput {
+  const output = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  for (let at = 0; at + 8 <= stream.length; ) {
+    const end = at + 8 + stream.readUInt32BE(at + 4);
+    output[stream[at] === 2 ? "stderr" : "stdout"].push(stream.subarray(at + 8, end));
+    at = end;
+  }
+  return {
+    stdout: Buffer.concat(output.stdout).toString(),
+    stderr: Buffer.concat(output.stderr).toString(),
+  };
 }
 
 /** One container and one private network per session, so sessions can't reach each other. */
@@ -200,6 +219,14 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
     // 409 and 500 are how Docker says that the container isn't paused.
     const allowed = [409, 500];
     await this.request("POST", `/containers/${this.name(sessionId)}/unpause`, undefined, allowed);
+  }
+
+  async lastOutput(sessionId: string): Promise<BrowserOutput> {
+    const path = `/containers/${this.name(sessionId)}/logs?stdout=1&stderr=1&tail=${OUTPUT_LINES}`;
+    const { status, body } = await this.send("GET", path);
+    if (status === 404) return { stdout: "", stderr: "" };
+    if (status >= 300) throw new DockerError(status, `HTTP ${status}`);
+    return splitOutput(body);
   }
 
   async stop(sessionId: string): Promise<void> {
@@ -353,12 +380,31 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
     return `${this.name(sessionId)}-revoked`;
   }
 
-  private request<T>(
+  private async request<T>(
     method: string,
     path: string,
     body?: unknown,
     allowedStatuses: number[] = [],
   ): Promise<T> {
+    const answer = await this.send(method, path, body);
+    const text = answer.body.toString();
+    let parsed: any;
+    try {
+      parsed = text ? JSON.parse(text) : undefined;
+    } catch {
+      // Logs are plain text.
+      parsed = text;
+    }
+    const { status } = answer;
+    if (status < 300 || allowedStatuses.includes(status)) return parsed;
+    throw new DockerError(status, parsed?.message ?? `HTTP ${status}`);
+  }
+
+  private send(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: Buffer }> {
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const request = http.request(
@@ -375,19 +421,9 @@ export class DockerRunner implements BrowserRunner, ChromeSource {
           const chunks: Buffer[] = [];
           response.on("data", (chunk: Buffer) => chunks.push(chunk));
           response.on("error", reject);
-          response.on("end", () => {
-            const status = response.statusCode ?? 0;
-            const text = Buffer.concat(chunks).toString();
-            let parsed: any;
-            try {
-              parsed = text ? JSON.parse(text) : undefined;
-            } catch {
-              // Logs are plain text.
-              parsed = text;
-            }
-            if (status < 300 || allowedStatuses.includes(status)) resolve(parsed);
-            else reject(new DockerError(status, parsed?.message ?? `HTTP ${status}`));
-          });
+          response.on("end", () =>
+            resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks) }),
+          );
         },
       );
       request.on("timeout", () => request.destroy(new Error("Docker did not answer in time")));
