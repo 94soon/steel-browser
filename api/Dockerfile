@@ -15,89 +15,61 @@ ENV NODE_ENV="production" \
 
 LABEL org.opencontainers.image.source="https://github.com/steel-dev/steel-browser"
 
-# Install dependencies
-RUN rm -f /etc/apt/apt.conf.d/docker-clean; \
-    echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache; \
-    apt-get update -qq && \
+# The newest security fixes. This image's apt already deletes the packages that it downloads.
+RUN apt-get update -qq && \
     DEBIAN_FRONTEND=noninteractive apt-get -yq dist-upgrade && \
-    apt-get install -y --no-install-recommends \
-    expat \
-    libxslt1.1 \
-    libpam0g \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*
 
-FROM base AS build
+# What the server needs to run. The package files alone decide this, so a change to the code reuses
+# it. No package needs its install script.
+FROM node:${NODE_VERSION}-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY api/package.json ./api/
+RUN npm ci --omit=dev --workspace=api --ignore-scripts && \
+    # For Alpine Linux. npm can't tell that this image isn't.
+    rm -rf node_modules/@napi-rs/canvas-linux-*-musl && \
+    mkdir -p api/node_modules
 
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    build-essential \
-    pkg-config \
-    python-is-python3 \
-    xvfb
-
-# Copy root workspace files first
-COPY --link package.json package-lock.json ./
-
-# Remove or override the prepare script to avoid husky in Docker
-RUN npm pkg set scripts.prepare="echo skip husky"
-
-COPY --link api/ ./api/
-
-# Install dependencies for api
-RUN npm ci --include=dev --workspace=api
-
-# Install dependencies for recorder extension separately
-RUN cd api/extensions/recorder && npm ci --include=dev && cd -
-
-# Build the api package
-RUN npm run build -w api
-
-RUN cd api/extensions/recorder && \
-    npm run build && \
-    cd -
-
-# Prune dev dependencies
-RUN npm prune --omit=dev -w api
-RUN cd api/extensions/recorder && npm prune --omit=dev && cd -
+FROM node:${NODE_VERSION}-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY api/package.json ./api/
+COPY api/extensions/recorder/package.json api/extensions/recorder/package-lock.json ./api/extensions/recorder/
+RUN npm ci --include=dev --workspace=api --ignore-scripts & api=$!; \
+    npm ci --include=dev --prefix api/extensions/recorder --ignore-scripts && wait $api
+COPY api/ ./api/
+RUN npm run build --prefix api/extensions/recorder & recorder=$!; \
+    npm run build -w api && wait $recorder && \
+    rm -rf api/extensions/recorder/node_modules
 
 FROM base AS chrome
-# Install dependencies
-RUN apt-get update && \
+# No recommended packages: they bring LLVM, GPU drivers and a printer setup, which Chrome without a
+# screen or a GPU never uses.
+RUN apt-get update -qq && \
     DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
-    wget \
-    nginx \
-    gnupg \
-    fonts-ipafont-gothic \
-    fonts-wqy-zenhei \
-    fonts-thai-tlwg \
-    fonts-kacst \
-    fonts-freefont-ttf \
-    libxss1 \
-    xvfb \
+    ca-certificates \
     curl \
-    unzip \
     dbus \
-    dbus-x11 \
+    fonts-freefont-ttf \
+    fonts-ipafont-gothic \
+    fonts-kacst \
+    fonts-liberation \
+    fonts-thai-tlwg \
+    fonts-wqy-zenhei \
+    nginx \
     procps \
-    tini \
-    x11-xserver-utils
+    tini && \
+    rm -rf /var/lib/apt/lists/*
 
 # Install Chrome and ChromeDriver. Without another value here, a build reuses an old layer with an
 # old Chrome.
 ARG CHROME_REFRESH=
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    wget \
-    ca-certificates \
-    curl \
-    unzip \
-    # Download and install Chromium
-    && apt-get install -y chromium chromium-driver \
-    # Clean up
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -rf /var/cache/apt/*
+RUN apt-get update -qq && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+    chromium \
+    chromium-driver && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /etc/chromium/policies/managed /etc/opt/chrome/policies/managed \
     && echo '{"URLBlocklist":["file://*"]}' \
@@ -111,8 +83,6 @@ RUN mkdir -p /files
 RUN touch /run/nginx.pid && \
     chown -R node:node /files /run/nginx.pid /var/lib/nginx /var/log/nginx
 
-COPY --chmod=755 api/entrypoint.sh /app/api/entrypoint.sh
-
 EXPOSE 3000 9223
 
 ENV HOST_IP=localhost \
@@ -121,4 +91,22 @@ ENV HOST_IP=localhost \
 # Tini runs as PID 1 to forward signals and reap zombies (like compose `init: true`)
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/api/entrypoint.sh"]
 
-COPY --from=build /app /app
+# From what changes least to what changes most, so that an update replaces little.
+COPY api/selenium ./api/selenium
+COPY --from=dependencies /app ./
+COPY --chmod=755 api/entrypoint.sh ./api/
+COPY api/nginx.conf ./api/
+COPY --from=build /app/api/extensions ./api/extensions
+COPY --from=build /app/api/build ./api/build
+
+# Node.js keeps the code that it has compiled here, which makes every later start faster. Only the
+# user who wrote it can read it.
+ENV NODE_COMPILE_CACHE=/var/cache/steel-browser
+RUN install -d -o node "$NODE_COMPILE_CACHE"
+USER node
+RUN LAUNCH_ON_START=false ENABLE_COMMANDS_API=true node api/build/index.js >/tmp/start.log & server=$!; \
+    until curl -fs -o /dev/null http://localhost:3000/v1/health; do \
+      kill -0 $server || { cat /tmp/start.log; exit 1; }; sleep 0.1; \
+    done; \
+    kill $server && wait $server && rm /tmp/start.log
+USER root

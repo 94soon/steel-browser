@@ -23,7 +23,7 @@ import {
 } from "./worker.js";
 
 const START_TIMEOUT_MS = 60_000;
-const READY_POLL_MS = 250;
+const READY_POLL_MS = 50;
 const SWEEP_INTERVAL_MS = 5000;
 /** Consecutive failed checks before a browser that still runs counts as hung. */
 const MAX_FAILED_CHECKS = 6;
@@ -559,6 +559,8 @@ export class SessionManager {
         CDP_DOMAIN: `${domain}/cdp`,
         USE_SSL: String(publicUrl.protocol === "https:"),
         ENABLE_COMMANDS_API: "true",
+        // The session below starts the only browser that is needed.
+        LAUNCH_ON_START: "false",
         API_TOKEN: apiToken,
       },
       metadata: {
@@ -593,7 +595,8 @@ export class SessionManager {
     for (let attempt = 1; ; attempt++) {
       this.assertStarting(session);
       if (await isReady(endpoints)) return;
-      if (attempt % 4 === 0) {
+      // About once a second, because this asks Docker about every browser.
+      if (attempt % 20 === 0) {
         const instances = await this.runner.list();
         const exit = instances.find(({ sessionId }) => sessionId === session.id)?.exit;
         if (exit) throw new Error(exit);

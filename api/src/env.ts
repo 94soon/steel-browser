@@ -25,6 +25,12 @@ const envSchema = z.object({
     .pipe(z.record(z.string(), z.string()).optional().default({})),
   KILL_TIMEOUT: z.string().optional().default("0"),
   CHROME_EXECUTABLE_PATH: z.string().optional(),
+  // Off when every session starts its own browser, so that none is started only to be replaced.
+  LAUNCH_ON_START: z
+    .string()
+    .optional()
+    .transform((val) => val === "true" || val === "1")
+    .prefault("true"),
   CHROME_HEADLESS: z
     .string()
     .optional()

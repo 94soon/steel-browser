@@ -5,6 +5,7 @@ import steelBrowserPlugin from "./steel-browser-plugin.js";
 import uiPlugin from "./plugins/ui-plugin.js";
 import { ShutdownReason } from "./services/cdp/plugins/core/base-plugin.js";
 import { loggingConfig } from "./config.js";
+import { lazySchemas } from "./utils/lazy-schemas.js";
 import { MB } from "./utils/size.js";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -20,6 +21,8 @@ export const server = fastify({
   disableRequestLogging: true,
   // The session manager sends one, so that its log and this one can be matched.
   requestIdHeader: "x-request-id",
+  // In development, a mistake in a schema should stop the start.
+  ...(process.env.NODE_ENV === "production" && { schemaController: lazySchemas }),
 });
 
 const setupServer = async () => {

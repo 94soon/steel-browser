@@ -3,7 +3,6 @@ import { EventEmitter } from "events";
 import { FastifyBaseLogger } from "fastify";
 import {
   BrowserFingerprintWithHeaders,
-  FingerprintGenerator,
   FingerprintGeneratorOptions,
   VideoCard,
 } from "fingerprint-generator";
@@ -83,6 +82,7 @@ import {
   BrowserLogger,
 } from "./instrumentation/browser-logger.js";
 import { executeBestEffort, executeCritical, executeOptional } from "./utils/error-handlers.js";
+import { generateFingerprint } from "./utils/fingerprint.js";
 import { ProfileInUseError, releaseStaleProfileLock } from "./utils/profile-lock.js";
 import "./utils/serialize-session-creation.js";
 import { collectSessionData, mergePageStorage, type PagesStorage } from "./utils/session-data.js";
@@ -118,6 +118,8 @@ export class CDPService extends EventEmitter {
   private downloadSettings: CDPSession | null = null;
   private launchConfig?: BrowserLauncherOptions;
   private defaultLaunchConfig: BrowserLauncherOptions;
+  /** Shared, so that a session can use the lookup that the constructor starts. */
+  public readonly timezoneFetcher: TimezoneFetcher;
   private currentSessionConfig: BrowserLauncherOptions | null;
   private shuttingDown: boolean;
   private defaultTimezone: string;
@@ -179,8 +181,8 @@ export class CDPService extends EventEmitter {
     this.shuttingDown = false;
 
     // Initialize timezone fetcher for cold start
-    const timezoneFetcher = new TimezoneFetcher(logger);
-    const coldStartTimezone = timezoneFetcher.getTimezone(undefined, this.defaultTimezone);
+    this.timezoneFetcher = new TimezoneFetcher(logger);
+    const coldStartTimezone = this.timezoneFetcher.getTimezone(undefined, this.defaultTimezone);
 
     this.defaultLaunchConfig = {
       options: {
@@ -1059,7 +1061,7 @@ export class CDPService extends EventEmitter {
               let fingerprintErr: unknown;
               for (const options of fallbackOptions) {
                 try {
-                  this.fingerprintData = new FingerprintGenerator(options).getFingerprint();
+                  this.fingerprintData = generateFingerprint(options);
                   if (options !== fingerprintOptions) {
                     this.logger.warn(
                       { requested: fingerprintOptions, used: options },

@@ -92,6 +92,9 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
       call("POST", "/v1/sessions"),
     ]);
     expect([first.status, second.status]).toEqual(["live", "live"]);
+    // One start of Chrome, and not another one that the session then replaces.
+    const starts = docker("logs", container(first)).match(/Launching new browser instance/g);
+    expect(starts).toHaveLength(1);
 
     const browsers = await Promise.all([connect(first), connect(second)]);
     const pages = await Promise.all(browsers.map(async (browser) => (await browser.pages())[0]!));

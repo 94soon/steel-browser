@@ -31,6 +31,28 @@ describe("TimezoneFetcher", () => {
     expect(result).toEqual({ timezone: "Asia/Tokyo", fellBack: false });
   });
 
+  it("looks up its own timezone once for requests that follow closely, but a proxy's each time", async () => {
+    vi.useFakeTimers();
+    try {
+      get.mockResolvedValue({ data: { timezone: "Asia/Tokyo" } });
+      const fetcher = new TimezoneFetcher(logger);
+
+      await fetcher.resolveTimezone();
+      expect(await fetcher.resolveTimezone()).toEqual({ timezone: "Asia/Tokyo", fellBack: false });
+      expect(get).toHaveBeenCalledTimes(1);
+
+      await fetcher.resolveTimezone(proxy);
+      await fetcher.resolveTimezone(proxy);
+      expect(get).toHaveBeenCalledTimes(3);
+
+      vi.advanceTimersByTime(60_000);
+      await fetcher.resolveTimezone();
+      expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("falls back when the service has no answer", async () => {
     get.mockRejectedValue(new Error("Request failed with status code 407"));
 
