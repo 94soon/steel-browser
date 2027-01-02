@@ -11,6 +11,7 @@ import Fastify, {
   type FastifyRequest,
 } from "fastify";
 import type { Actor, Authenticator, Principal } from "./auth.js";
+import type { ChromeWatch } from "./chrome-watch.js";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
 import { shuttingDown, type SessionManager } from "./sessions.js";
@@ -63,6 +64,7 @@ const LINK_SOCKETS = /^\/(v1\/sessions\/(cast|logs|pageId|recording))?$/;
 interface AppOptions {
   sessions: SessionManager;
   authenticate: Authenticator;
+  chrome?: ChromeWatch;
   loggerInstance?: FastifyBaseLogger;
   dashboardDir?: URL;
 }
@@ -80,6 +82,7 @@ function splitUrl(url: string): { path: string; query: string } {
 export async function buildApp({
   sessions,
   authenticate,
+  chrome,
   loggerInstance,
   dashboardDir = DASHBOARD_DIR,
 }: AppOptions) {
@@ -132,6 +135,7 @@ export async function buildApp({
       sessions: sessions.list(request.principal).map((session) => sessions.describe(session)),
       maxSessions: sessions.maxSessions,
       serverStartedAt: sessions.startedAt,
+      chrome: chrome?.versions,
     }));
     api.get<{ Params: { id: string } }>("/v1/sessions/:id", async (request) =>
       sessions.describe(sessions.get(request.principal, request.params.id)),

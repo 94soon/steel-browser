@@ -14,7 +14,7 @@ import {
   type SessionStore,
 } from "./session-store.js";
 import {
-  chromeId,
+  chromeProcess,
   createWorkerSession,
   currentWorkerSession,
   isReady,
@@ -395,6 +395,7 @@ export class SessionManager {
         closesBecause: this.idleAt(session) < session.expiresAt ? "idle" : "timeout",
         canExtend: session.status === "live" && this.closesAt(session) < this.maxExpiresAt(session),
       }),
+      chromeVersion: session.chromeVersion,
       aiAccess: !session.controlKeyHash ? "none" : session.controlRevokedAt ? "revoked" : "on",
       openedBy: session.openedBy,
       lastUsedAt: new Date(session.lastUsedAt).toISOString(),
@@ -449,7 +450,9 @@ export class SessionManager {
       ...options,
       sessionId: session.id,
     });
-    session.chromeId = await chromeId(endpoints);
+    const chrome = await chromeProcess(endpoints);
+    session.chromeId = chrome.id;
+    session.chromeVersion = chrome.version;
     this.assertStarting(session);
     session.status = "live";
     this.touch(session, session.openedBy);
@@ -574,7 +577,7 @@ export class SessionManager {
     if (!connection) return;
     try {
       if (!connection.endpoints) return await this.resume(session, connection, instance);
-      const current = await chromeId(instance.endpoints);
+      const { id: current } = await chromeProcess(instance.endpoints);
       connection.failedChecks = 0;
       if (current !== session.chromeId) {
         return this.fail(session, "browser_exited", "Chrome was closed or crashed");
@@ -618,7 +621,7 @@ export class SessionManager {
     return {
       endpoints: connected,
       details,
-      chromeId: await chromeId(connected),
+      chrome: await chromeProcess(connected),
       isLive: details.id === sessionId && details.status === "live",
     };
   }
@@ -633,15 +636,16 @@ export class SessionManager {
     if (ownerId !== session.ownerId || linkToken !== session.linkToken) {
       return this.fail(session, "browser_exited", "The browser belongs to another session");
     }
-    const { endpoints, details, chromeId: current, isLive } = await this.reconnect(instance);
+    const { endpoints, details, chrome, isLive } = await this.reconnect(instance);
     if (session.endedAt) return;
-    if (!isLive || current !== session.chromeId) {
+    if (!isLive || chrome.id !== session.chromeId) {
       return this.fail(session, "browser_exited", "Chrome was closed or crashed");
     }
     if (instance.revoked && !session.controlRevokedAt) {
       session.controlRevokedAt = Date.now();
-      this.store.save(session);
     }
+    session.chromeVersion = chrome.version;
+    this.store.save(session);
     connection.endpoints = endpoints;
     connection.details = details;
     connection.failedChecks = 0;
@@ -658,7 +662,7 @@ export class SessionManager {
     if (!instance.endpoints || !ownerId || !linkToken || !apiToken || !createdAt) return false;
     if (!(expiresAt > Date.now())) return false;
     try {
-      const { endpoints, details, chromeId, isLive } = await this.reconnect(instance);
+      const { endpoints, details, chrome, isLive } = await this.reconnect(instance);
       if (!isLive) return false;
       const openedBy: Actor = JSON.parse(metadata.openedBy ?? '{"via":"api"}');
       const session: SessionRecord = {
@@ -674,7 +678,8 @@ export class SessionManager {
         // When it was really used last is not known any more.
         lastUsedAt: Date.now(),
         lastUsedBy: openedBy,
-        chromeId,
+        chromeId: chrome.id,
+        chromeVersion: chrome.version,
         stopped: false,
       };
       const connection: Connection = { endpoints, details, failedChecks: 0 };

@@ -10,7 +10,9 @@ docker compose --profile tunnel down
 
 # What is left when the server wasn't running.
 label="label=dev.steel-browser.manager=default"
+label_chrome="label=dev.steel-browser.manager.chrome=default"
 docker ps -aq --filter "$label" | xargs -n 1 docker rm -fv >/dev/null 2>&1 || true
+docker ps -aq --filter "$label_chrome" | xargs -n 1 docker rm -fv >/dev/null 2>&1 || true
 docker network ls -q --filter "$label" | xargs -n 1 docker network rm >/dev/null 2>&1 || true
 docker volume ls -q --filter "$label" | xargs -n 1 docker volume rm >/dev/null 2>&1 || true
 

@@ -45,6 +45,7 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 | --- | --- |
 | 상태와 기록 보기 | `docker compose ps`, `docker compose logs -f manager` |
 | 업데이트 | `git pull && docker compose up -d --build` |
+| 새 Chrome으로 바꾸기 | `./update-chrome.sh` |
 | 끄기 (모든 세션도 종료) | `./stop.sh` |
 
 ### 브라우저를 닫지 않는 업데이트
@@ -55,6 +56,20 @@ ssh -N -L 3000:localhost:3000 사용자@서버주소
 - 열리는 중이던 브라우저는 닫습니다.
 - 이미 열린 브라우저는 닫힐 때까지 예전 Chrome을 씁니다. `PUBLIC_URL`이나 `PORT`를 바꿨다면 그 전에 연 브라우저의 실시간 화면 링크는 통하지 않습니다.
 - **`docker compose down`만으로는 브라우저가 닫히지 않습니다.** 업데이트와 구별할 수 없기 때문입니다. 완전히 끌 때는 `./stop.sh`를 씁니다. 관리 서버 없이 남은 브라우저는 `MAX_SESSION_TIMEOUT_MS`(기본 24시간)가 조금 지나면 스스로 꺼집니다.
+
+### Chrome 업데이트와 되돌리기
+
+서버는 하루에 한 번 새 Chrome이 나왔는지 보고, 나왔으면 관리 페이지 왼쪽 아래에 알립니다. 스스로 바꾸지는 않습니다. 한 번 바꾼 뒤로는 서버를 업데이트해도 고른 Chrome을 그대로 씁니다.
+
+```bash
+./update-chrome.sh                   # 새 Chrome으로
+./update-chrome.sh list              # 보관 중인 버전 보기
+./update-chrome.sh 156.0.8078.159    # 그 버전으로 되돌리기
+```
+
+- 새 Chrome으로 브라우저 하나를 열어 페이지 열기, 입력, 캡처를 해 본 뒤, 모두 되면 새 브라우저에만 씁니다. 안 되면 아무것도 바꾸지 않습니다.
+- 서버는 멈추지 않고, 열린 브라우저는 닫힐 때까지 쓰던 Chrome을 씁니다. 어느 버전인지는 `Show details`에 나옵니다.
+- 최근 버전 세 개를 보관합니다. 고른 버전은 `compose.override.yml`에 적혀 서버를 업데이트해도 그대로입니다. 보관한 버전을 직접 지워서 빌드가 안 되면 이 파일을 지우고 다시 빌드하세요.
 
 ## Claude에 연결하기
 
@@ -204,6 +219,7 @@ PR을 올리면 GitHub Actions가 두 시험을 모두 돌립니다.
 | `src/index.ts`, `src/drain.ts` | 시작, 그리고 다음 관리 서버에 넘기기(`SIGTERM`)와 모두 닫기(`SIGINT`) |
 | `src/runners/runner.ts` | 브라우저를 띄우는 방식의 공통 틀. Kubernetes 등은 이것을 새로 구현 |
 | `src/runners/docker.ts` | Docker로 띄우기 |
+| `src/chrome-watch.ts`, `src/try-browser.ts`, `update-chrome.sh` | 새 Chrome 알리기, 바꾸기 전에 열어 보기, 바꾸기와 되돌리기 |
 | `src/auth.ts` | 요청한 사람 확인. Google 로그인은 여기에 추가 |
 | `src/mcp/app.ts` | 인터넷에 여는 MCP 서버의 주소들 |
 | `src/mcp/oauth.ts` | 승인과 토큰. Google 로그인은 승인 페이지의 비밀 키 확인을 대신함 |

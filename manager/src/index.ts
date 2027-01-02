@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { buildApp } from "./app.js";
 import { apiKeyAuthenticator } from "./auth.js";
 import { loadConfig, type Config } from "./config.js";
@@ -6,7 +5,8 @@ import { OpenRequests } from "./drain.js";
 import { buildMcpApp } from "./mcp/app.js";
 import { OAuthServer } from "./mcp/oauth.js";
 import { BrowserTools } from "./mcp/tools.js";
-import { DockerRunner } from "./runners/docker.js";
+import { ChromeWatch } from "./chrome-watch.js";
+import { dockerRunner } from "./runners/from-config.js";
 import { SqliteSessionStore } from "./session-store.js";
 import { SessionManager } from "./sessions.js";
 import { pino } from "pino";
@@ -23,22 +23,14 @@ try {
 }
 
 const log = pino();
-const sandboxProfile = new URL("../seccomp/browser.json", import.meta.url);
-const runner = new DockerRunner({
-  socketPath: config.DOCKER_SOCKET,
-  image: config.BROWSER_IMAGE,
-  memoryMb: config.BROWSER_MEMORY_MB,
-  instanceName: config.INSTANCE_NAME,
-  sandboxProfile: config.CHROME_SANDBOX ? await readFile(sandboxProfile, "utf8") : undefined,
-  firewallImage: config.ALLOW_PRIVATE_NETWORKS ? undefined : config.FIREWALL_IMAGE,
-  selfContainer: config.MANAGER_IN_DOCKER ? config.MANAGER_CONTAINER : undefined,
-});
+const runner = await dockerRunner(config);
 const store = config.STATE_DIR
   ? new SqliteSessionStore(config.STATE_DIR, config.INSTANCE_NAME)
   : undefined;
 const sessions = new SessionManager(runner, config, log, store);
 const authenticate = apiKeyAuthenticator(config.API_KEY);
-const app = await buildApp({ sessions, authenticate, loggerInstance: log });
+const chrome = new ChromeWatch(runner, log);
+const app = await buildApp({ sessions, authenticate, chrome, loggerInstance: log });
 const tools = await BrowserTools.create({
   sessions,
   log,
@@ -57,6 +49,7 @@ const requests = new OpenRequests([app.server, mcp.server]);
 
 /** Docker sends this before it replaces the container. The browsers stay open for the next one. */
 async function handOver(): Promise<void> {
+  chrome.stop();
   sessions.refuseNew();
   tools.close();
   await requests.answered(MAX_DRAIN_MS);
@@ -66,6 +59,7 @@ async function handOver(): Promise<void> {
 
 /** Ctrl+C, or stop.sh. */
 async function endEverything(): Promise<void> {
+  chrome.stop();
   tools.close();
   await sessions.close();
   await Promise.all([app.close(), mcp.close()]);
@@ -93,6 +87,7 @@ for (const [signal, stop] of [
 
 try {
   await sessions.start();
+  chrome.start();
   await app.listen({ host: config.HOST, port: config.PORT });
   await mcp.listen({ host: config.HOST, port: config.MCP_PORT });
 } catch (error) {

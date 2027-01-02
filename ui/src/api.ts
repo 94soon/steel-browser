@@ -20,6 +20,7 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     remaining?: number;
     closesBecause?: "idle" | "timeout";
     canExtend?: boolean;
+    chromeVersion?: string;
     /** Whether the AI that opened it may still use it. "none" when a person opened it. */
     aiAccess?: "on" | "revoked" | "none";
     openedBy?: Actor;
@@ -36,6 +37,8 @@ export type SessionList = {
   maxSessions?: number;
   /** Changes when the session manager restarts, which browsers survive. */
   serverStartedAt?: string;
+  /** Missing until the session manager has looked for a new Chrome. */
+  chrome?: { installed: string; newest: string };
 };
 
 export type RecordedEvent = eventWithTime | string;

@@ -20,3 +20,6 @@ out
 *.env
 dist
 .aider*
+
+# Written by manager/update-chrome.sh
+manager/compose.override.yml
