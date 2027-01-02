@@ -16,7 +16,7 @@ import { CommandResult } from "../../../modules/commands/commands.schema.js";
 import { fixtures } from "./engine-site.js";
 
 export const chrome = process.env.CHROME_EXECUTABLE_PATH;
-export const describeWithChrome = describe.skipIf(!chrome);
+export const describeWithChrome: ReturnType<typeof describe.skipIf> = describe.skipIf(!chrome);
 
 export const SESSION = "s1";
 
