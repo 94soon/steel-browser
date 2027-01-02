@@ -14,9 +14,10 @@ import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
 import { DockerRunner } from "../src/runners/docker.js";
 import { SessionManager } from "../src/sessions.js";
+import { browserKeyOf, callTool } from "./mcp-client.js";
 
 const KEY = "docker-test-key-0123";
-const instanceName = `test-${randomUUID().slice(0, 8)}`;
+const instanceName = `t-${randomUUID().slice(0, 8)}`;
 const image = process.env.BROWSER_IMAGE ?? "steel-session-browser:local";
 const docker = (...args: string[]) =>
   execFileSync("docker", args, { encoding: "utf8", stdio: "pipe" }).trim();
@@ -191,26 +192,9 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
       authenticate: apiKeyAuthenticator(KEY),
     });
     const address = await server.listen({ host: "127.0.0.1", port: 0 });
-    const tool = async (name: string, args: object) => {
-      const response = await fetch(`${address}/mcp`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${KEY}`,
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
-      });
-      return ((await response.json()) as any).result;
-    };
+    const tool = (name: string, args: object) => callTool(address, KEY, name, args);
 
-    const opened = (await tool("open_browser", { url: "about:blank" })).content[0].text;
-    const key = /browser_key: (\S+)/.exec(opened)![1]!;
+    const key = browserKeyOf(await tool("open_browser", { url: "about:blank" }));
     const frame = async () => (await tool("live_frame", { browser_key: key })).structuredContent;
     expect(await frame()).toMatchObject({ status: "live", url: "about:blank" });
     expect((await frame()).image).toMatch(/^\/9j\//);
@@ -248,8 +232,7 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
 
     // Another conversation has a browser of its own, and knows the ID of this one.
     const owner = { ownerId: "local" };
-    const other = (await tool("open_browser", { url: "about:blank" })).content[0].text;
-    const otherKey = /browser_key: (\S+)/.exec(other)![1]!;
+    const otherKey = browserKeyOf(await tool("open_browser", { url: "about:blank" }));
     const session = sessions.findByKey(owner, key)!;
     for (const name of ["read_page", "screenshot", "close_browser"]) {
       expect((await tool(name, { browser_key: session.id })).isError, name).toBe(true);
