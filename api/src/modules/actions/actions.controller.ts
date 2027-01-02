@@ -105,7 +105,7 @@ export const handleScrape = async (
     let response: HTTPResponse | null = null;
     let pdfResponse: HTTPResponse | null = null;
 
-    if (!browserService.isRunning()) {
+    if (!browserService.getBrowserInstance()) {
       await browserService.launch();
     }
 
@@ -424,7 +424,7 @@ export const handleSearch = async (
 
     let page: Page;
 
-    if (!browserService.isRunning()) {
+    if (!browserService.getBrowserInstance()) {
       await browserService.launch();
     }
 
@@ -527,7 +527,7 @@ export const handleScreenshot = async (
   let proxy: IProxyServer | null = null;
   let context: BrowserContext | null = null;
 
-  if (!browserService.isRunning()) {
+  if (!browserService.getBrowserInstance()) {
     await browserService.launch();
   }
 
@@ -621,7 +621,7 @@ export const handlePDF = async (
   let proxy: IProxyServer | null = null;
   let context: BrowserContext | null = null;
 
-  if (!browserService.isRunning()) {
+  if (!browserService.getBrowserInstance()) {
     await browserService.launch();
   }
 

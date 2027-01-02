@@ -2,11 +2,7 @@ import { FastifyPluginAsync } from "fastify";
 import { CDPService } from "../services/cdp/cdp.service.js";
 import fp from "fastify-plugin";
 import { BrowserLauncherOptions } from "../types/index.js";
-import {
-  DuckDBStorage,
-  InMemoryStorage,
-  LogStorage,
-} from "../services/cdp/instrumentation/storage/index.js";
+import { InMemoryStorage, LogStorage } from "../services/cdp/instrumentation/storage/index.js";
 import path from "path";
 import os from "os";
 import { env } from "../env.js";
@@ -36,6 +32,10 @@ const browserInstancePlugin: FastifyPluginAsync<{ defaultProxyUrl?: string }> = 
       env.LOG_STORAGE_PATH ||
       path.join(os.tmpdir(), "steel-browser-logs", "logs.duckdb");
 
+    // Loading DuckDB takes time, and most servers don't store their logs.
+    const { DuckDBStorage } = await import(
+      "../services/cdp/instrumentation/storage/duckdb-storage.js"
+    );
     storage = new DuckDBStorage({
       dbPath: storagePath,
       maxThreads: loggingConfig.maxThreads ?? 1,
@@ -75,10 +75,12 @@ const browserInstancePlugin: FastifyPluginAsync<{ defaultProxyUrl?: string }> = 
     },
   );
 
-  fastify.addHook("onListen", async function () {
-    this.log.info("Launching default browser...");
-    await cdpService.launch();
-  });
+  if (env.LAUNCH_ON_START) {
+    fastify.addHook("onListen", async function () {
+      this.log.info("Launching default browser...");
+      await cdpService.launch();
+    });
+  }
 };
 
 export default fp(browserInstancePlugin, "5.x");

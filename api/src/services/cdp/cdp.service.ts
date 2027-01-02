@@ -3,7 +3,6 @@ import { EventEmitter } from "events";
 import { FastifyBaseLogger } from "fastify";
 import {
   BrowserFingerprintWithHeaders,
-  FingerprintGenerator,
   FingerprintGeneratorOptions,
   VideoCard,
 } from "fingerprint-generator";
@@ -83,6 +82,7 @@ import {
   BrowserLogger,
 } from "./instrumentation/browser-logger.js";
 import { executeBestEffort, executeCritical, executeOptional } from "./utils/error-handlers.js";
+import { generateFingerprint } from "./utils/fingerprint.js";
 import { ProfileInUseError, releaseStaleProfileLock } from "./utils/profile-lock.js";
 import "./utils/serialize-session-creation.js";
 import { collectSessionData, mergePageStorage, type PagesStorage } from "./utils/session-data.js";
@@ -1063,7 +1063,7 @@ export class CDPService extends EventEmitter {
               let fingerprintErr: unknown;
               for (const options of fallbackOptions) {
                 try {
-                  this.fingerprintData = new FingerprintGenerator(options).getFingerprint();
+                  this.fingerprintData = generateFingerprint(options);
                   if (options !== fingerprintOptions) {
                     this.logger.warn(
                       { requested: fingerprintOptions, used: options },

@@ -94,6 +94,9 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
       call("POST", "/v1/sessions"),
     ]);
     expect([first.status, second.status]).toEqual(["live", "live"]);
+    // One start of Chrome, and not another one that the session then replaces.
+    const starts = docker("logs", container(first)).match(/Launching new browser instance/g);
+    expect(starts).toHaveLength(1);
 
     const browsers = await Promise.all([connect(first), connect(second)]);
     const pages = await Promise.all(browsers.map(async (browser) => (await browser.pages())[0]!));
@@ -242,8 +245,8 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     await expect
       .poll(async () => (await tool("navigate", bill)).content[0].text, { timeout: 15_000 })
       .toContain('read_page as "pdf"');
-    // The live view shows it too.
-    expect((await frame()).url).toBe(bill.url);
+    // The live view shows it too. It looks for the right tab once a second.
+    await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBe(bill.url);
     const text = (await tool("read_page", { browser_key: key, as: "pdf" })).content[0].text;
     expect(text).toContain("[Page 1]\nTotal 1,234");
     const picture = await tool("screenshot", { browser_key: key, pdf_page: 1, tab: "t2" });

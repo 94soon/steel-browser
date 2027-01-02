@@ -3,8 +3,10 @@ ARG NODE_VERSION=22.23.4
 FROM node:${NODE_VERSION}-slim AS ui
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY ui/package.json ./ui/
+RUN npm ci --include=dev -w ui --ignore-scripts
 COPY ui ./ui
-RUN npm ci --include=dev -w ui --ignore-scripts && npm run build:manager -w ui
+RUN npm run build:manager -w ui
 
 FROM node:${NODE_VERSION}-slim AS build
 WORKDIR /app/manager
@@ -35,6 +37,10 @@ COPY --from=build /app/manager/build ./build
 COPY --from=ui /app/ui/dist /app/ui/dist
 COPY manager/public ./public
 COPY manager/seccomp ./seccomp
+# Node.js keeps the code that it has compiled here, which makes every later start faster. Without an
+# API_KEY, the server loads everything and stops.
+ENV NODE_COMPILE_CACHE=/var/cache/steel-manager
+RUN ! node build/index.js 2>/dev/null && ls "$NODE_COMPILE_CACHE"
 COPY --from=version /repo/COMMIT ./
 EXPOSE 3000 3001
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s \
