@@ -269,7 +269,10 @@ export async function closeDialog(
 }
 
 export async function open(path: string, target = engine) {
-  const body = await run({ command: "navigate", url: base + path }, {}, target);
+  const first = await run({ command: "navigate", url: base + path }, {}, target);
+  // A target with a short deadline answers before a slow machine has opened the page.
+  const body =
+    first.execution.state === "running" ? await finished(first.execution.id, target) : first;
   expect(body.results[0].ok, JSON.stringify(body)).toBe(true);
   return body;
 }
