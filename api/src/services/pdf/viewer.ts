@@ -171,6 +171,11 @@ export class PdfViewer {
     await (go?.() ?? page.goto(this.address, { waitUntil: "domcontentloaded", timeout: OPEN_MS }));
     this.showing = false;
     this.arrived.resolve();
+    if (!this.loaderId) {
+      // The tab got there without loading the address, such as within the site's own page.
+      await this.close();
+      return;
+    }
     await Promise.all([
       session.send("Network.setBypassServiceWorker", { bypass: false }),
       this.locked(),
