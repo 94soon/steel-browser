@@ -15,7 +15,10 @@ export async function request(
   return fetch(`http://${endpoint.host}:${endpoint.port}${path}`, {
     ...init,
     headers: { ...endpoint.headers, ...init?.headers },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.any([
+      AbortSignal.timeout(timeoutMs),
+      ...(init?.signal ? [init.signal] : []),
+    ]),
   });
 }
 

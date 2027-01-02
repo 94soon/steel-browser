@@ -1,6 +1,15 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { apiUrl, sessionPath, type Session } from "../api";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+} from "react";
+import { apiUrl, sessionPath, wsUrl, type Session } from "../api";
 import { useColorScheme } from "../hooks";
+import { relaySockets } from "../live-relay";
 import { Notice } from "./notice";
 
 const Replay = lazy(() => import("./replay").then((module) => ({ default: module.Replay })));
@@ -11,7 +20,7 @@ type BridgeMessage = {
   text?: string;
 };
 
-function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
+function LiveFrame({ url, castUrl, ratio }: { url: string; castUrl: string; ratio: number }) {
   const container = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const theme = useColorScheme();
@@ -21,8 +30,12 @@ function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
     target.searchParams.set("theme", theme);
     target.searchParams.set("clipboardBridge", "true");
     target.searchParams.set("flush", "true");
+    target.searchParams.set("socketRelay", "true");
     return target;
   }, [url, theme]);
+
+  // Before the frame loads, or its first request would be missed.
+  useLayoutEffect(() => relaySockets(() => frame.current?.contentWindow, castUrl), [src, castUrl]);
 
   useEffect(() => {
     // The sandboxed frame has no origin to name here. Only that frame gets these messages.
@@ -92,6 +105,8 @@ function LiveFrame({ url, ratio }: { url: string; ratio: number }) {
       tabIndex={0}
     >
       <iframe
+        // A new frame for a new address, so that the old page can't use the new relay.
+        key={src.toString()}
         ref={frame}
         src={src.toString()}
         title="Live view"
@@ -135,6 +150,7 @@ export function Stage({
           // The page in the frame doesn't recover by itself when the server restarts.
           key={serverStartedAt}
           url={apiUrl(`${sessionPath(session)}/v1/sessions/debug`)}
+          castUrl={wsUrl(`${sessionPath(session)}/v1/sessions/cast`)}
           ratio={width / height}
         />
       )}

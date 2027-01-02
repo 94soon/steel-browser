@@ -32,6 +32,12 @@ export interface BrowserInstance {
   exit?: string;
 }
 
+/** The end of what a browser's environment wrote. It can hold secrets. */
+export interface BrowserOutput {
+  stdout: string;
+  stderr: string;
+}
+
 /** Such as 156.0.8078.159. */
 export interface ChromeVersions {
   /** What a new browser gets. */
@@ -53,6 +59,8 @@ export interface BrowserRunner {
   markRevoked(sessionId: string): Promise<void>;
   /** Takes that note back. Does nothing when there is none. */
   unmarkRevoked(sessionId: string): Promise<void>;
+  /** Empty when nothing is left of it. Works until `stop`, also after the browser has died. */
+  lastOutput(sessionId: string): Promise<BrowserOutput>;
   /** Removes everything that belongs to the session. Does nothing when it is already gone. */
   stop(sessionId: string): Promise<void>;
   /** Everything this manager has started that has not been removed, stopped ones included. */

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pino } from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { apiKeyAuthenticator } from "../src/auth.js";
@@ -9,6 +12,7 @@ import { buildMcpApp } from "../src/mcp/app.js";
 import { MAX_PAGE, MAX_TEXT, describeExecution, type Execution } from "../src/mcp/commands.js";
 import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
+import { SqliteUsedTokens } from "../src/mcp/used-tokens.js";
 import { SessionManager } from "../src/sessions.js";
 import { FakeRunner } from "./fake-runner.js";
 
@@ -307,6 +311,28 @@ describe("sign-in", () => {
     expect((await sendForm("/oauth/token", request)).json.error).toBe("invalid_grant");
   });
 
+  it("still refuses a used refresh token after the server was replaced", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "manager-state-"));
+    const resource = `https://${HOST}/mcp`;
+    const path = join(dir, "default.db");
+    const start = () => {
+      const used = new SqliteUsedTokens(path);
+      return { used, oauth: new OAuthServer(KEY, () => now, used) };
+    };
+    const { clientId, refresh } = await signIn();
+    const form = { grant_type: "refresh_token", client_id: clientId, refresh_token: refresh };
+
+    const before = start();
+    const renewed = before.oauth.token(form, resource);
+    before.used.close();
+    now += 2 * 60_000;
+    const after = start();
+    expect(() => after.oauth.token(form, resource)).toThrow("not valid");
+    after.oauth.token({ ...form, refresh_token: renewed.refresh_token }, resource);
+    after.used.close();
+    await rm(dir, { recursive: true });
+  });
+
   it("refuses a token at another address, and a token of the wrong kind", async () => {
     const { access, refresh } = await signIn();
     expect((await rpc("tools/list", {}, access, "other.trycloudflare.com")).status).toBe(401);
@@ -409,7 +435,7 @@ describe("tools", () => {
       { do: "press", key: "Enter", target: pressed },
       { do: "wait", ms: 1 },
     ];
-    const result = await tool("act", { browser_key: key, steps: steps("e1") });
+    const result = await tool("act", { browser_key: key, steps: steps("e1"), after: "op_1" });
     expect(result.isError).toBeFalsy();
     expect(result.text).toContain("Results");
     expect(JSON.parse(browser.requests[1]!.body)).toEqual({
@@ -420,6 +446,11 @@ describe("tools", () => {
       ],
       observe: { mode: "snapshot" },
     });
+
+    // Without an after value, the AI must never hear that the same call can be sent again.
+    calls = 0;
+    await tool("act", { browser_key: key, steps: steps("e1") });
+    expect(JSON.parse(browser.requests.at(-1)!.body).after).toBeUndefined();
 
     // A key meant for another element that is gone must not go anywhere else.
     calls = 0;

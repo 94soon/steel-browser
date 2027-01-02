@@ -25,6 +25,8 @@ export interface ResponseEvent extends BaseBrowserEvent {
     status: number;
     url: string;
     method?: string;
+    /** It is the page itself, and not something that the page asked for. */
+    isPage?: boolean;
     mimeType?: string;
     headers?: Record<string, string>;
     body?: string;
@@ -63,6 +65,8 @@ export interface ErrorEvent extends BaseBrowserEvent {
     method?: string;
     /** The page or the browser stopped the request itself. */
     canceled?: boolean;
+    /** It is the page itself, and not something that the page asked for. */
+    isPage?: boolean;
   };
 }
 
