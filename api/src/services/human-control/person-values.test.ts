@@ -39,6 +39,13 @@ describe("values that a person typed", () => {
     expect(values.any).toBe(true);
   });
 
+  test("hides short words of Korean, Japanese and Chinese, but not what was typed before them", () => {
+    const values = new PersonValues();
+    for (const text of ["서", "서울", "서울역"]) values.addChange(text);
+    expect(values.hide("서울역, 서울")).toBe(`${MASK}, 서울`);
+    expect(values.forSearch()).toEqual(["서울역"]);
+  });
+
   test("leaves the refs that the AI needs alone", () => {
     expect(typed("1234").hide('button "1234" [ref=e1234]')).toBe(`button "${MASK}" [ref=e1234]`);
   });

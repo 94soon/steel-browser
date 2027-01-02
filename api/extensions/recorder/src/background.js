@@ -6,8 +6,6 @@ const MAX_ATTEMPTS = 5;
 
 const queue = [];
 let apiUrl = API_URLS[0];
-/** Tabs whose events were dropped, because a person was using the browser. */
-const notKept = new Set();
 let draining = false;
 
 async function send(body) {
@@ -25,7 +23,7 @@ async function send(body) {
       continue;
     }
     apiUrl = url;
-    if (response.ok) return (await response.json().catch(() => undefined))?.kept !== false;
+    if (response.ok) return (await response.json().catch(() => undefined)) ?? {};
     const error = new Error(`Saving events failed with status ${response.status}`);
     error.rejected = response.status < 500 && response.status !== 408 && response.status !== 429;
     throw error;
@@ -39,10 +37,9 @@ async function drain() {
   while (queue.length > 0) {
     const batch = queue.shift();
     try {
-      const kept = await send(batch.body);
-      if (!kept) notKept.add(batch.tabId);
-      else if (notKept.delete(batch.tabId)) {
-        // Changes alone can't be replayed after a gap.
+      const { startOver } = await send(batch.body);
+      if (startOver) {
+        // A person used the browser, and changes alone can't be replayed after that gap.
         chrome.tabs.sendMessage(batch.tabId, { type: "START_OVER" }).catch(() => {});
       }
     } catch (error) {

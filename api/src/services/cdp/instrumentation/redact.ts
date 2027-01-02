@@ -124,7 +124,8 @@ export function maskValues(values: string[]): (text: string) => string {
   return (text) => masks.reduce((result, mask) => mask(result), text);
 }
 
-const isLongEnough = (value: string) =>
+/** Two letters of Korean, Japanese or Chinese are already a word. */
+export const isLongEnough = (value: string) =>
   value.length >= (/[^\u0000-\u024f]/.test(value) ? MIN_WIDE_LENGTH : MIN_LENGTH);
 
 interface TypedValue {

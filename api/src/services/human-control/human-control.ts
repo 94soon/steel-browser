@@ -1,3 +1,4 @@
+import type { Tab } from "../commands/tabs.js";
 import { PersonValues } from "./person-values.js";
 import { SiteWarnings } from "./site-warnings.js";
 
@@ -19,9 +20,14 @@ export class HumanControl {
   readonly warnings = new SiteWarnings();
   private current: Holder = "anyone";
   private change?: Change;
-  /** Told when the person starts and stops. Nothing between the two is logged. */
+  /**
+   * Tabs that showed a dialog or did not answer when the person handed back. What is in their
+   * fields isn't known yet, so the AI may not read them.
+   */
+  readonly unchecked = new Set<Tab>();
   /** What the page needs from a person, as far as the AI's last look showed. */
   needs: string | null = null;
+  /** Told when the person starts and stops. Nothing between the two is logged. */
   onSwitch?: (holder: Holder) => void;
 
   get holder(): Holder {
@@ -63,6 +69,7 @@ export class HumanControl {
     this.current = "anyone";
     this.change = undefined;
     this.needs = null;
+    this.unchecked.clear();
     this.values.clear();
     this.warnings.clear();
   }

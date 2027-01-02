@@ -2,6 +2,7 @@ import type { CDPSession, Protocol } from "puppeteer-core";
 import { z } from "zod";
 import type { CommandEngine } from "../commands/engine.js";
 import { chordStroke, strokeEvent } from "../commands/keyboard.js";
+import { watchBlocking } from "../commands/handlers/context.js";
 import { within } from "../commands/results.js";
 import type { Tab } from "../commands/tabs.js";
 import { focusOf, noteChangedFields, rememberFields, type Focus } from "./fields.js";
@@ -29,6 +30,7 @@ export const personInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("key"), key: z.string().min(1).max(30), modifiers }),
   z.object({ type: z.literal("text"), text: z.string().min(1).max(MAX_TEXT) }),
   z.object({ type: z.enum(["back", "forward", "reload"]) }),
+  z.object({ type: z.literal("dialog"), accept: z.boolean() }),
 ]);
 export type PersonInput = z.infer<typeof personInput>;
 
@@ -54,6 +56,8 @@ const isSafeOrigin = (origin: string) => /^https:\/\/[^/]+$/.test(origin);
 /** Switches the browser between a person and the AI, and passes on what the person does. */
 export class PersonControl {
   private queue: Promise<unknown> = Promise.resolve();
+  /** Whether the mouse button is down, as while dragging. */
+  private pressed = false;
 
   constructor(
     readonly control: HumanControl,
@@ -65,6 +69,7 @@ export class PersonControl {
       holder: this.control.holder,
       unread: this.control.unread,
       needs: this.control.needs,
+      dialog: this.control.isPerson ? this.engine?.openDialog() : undefined,
       warnings: this.control.warnings.list(),
       working: this.engine?.busy() ?? false,
       downloading: this.engine?.downloading() ?? false,
@@ -83,7 +88,10 @@ export class PersonControl {
         return;
       }
       if (this.control.isPerson) {
-        await this.inTabs((tab) => noteChangedFields(tab, this.control.values));
+        this.pressed = false;
+        const { values, unchecked } = this.control;
+        const missed = await this.inTabs((tab) => noteChangedFields(tab, values));
+        for (const tab of missed) unchecked.add(tab);
       }
       this.control.give(holder);
     });
@@ -91,7 +99,9 @@ export class PersonControl {
 
   /** Which site would get what the person types now. */
   async focus(targetId: string): Promise<Omit<Focus, "session"> & { safe: boolean }> {
-    const { session: _, ...focus } = await focusOf(this.tab(targetId));
+    const found = await within(focusOf(this.tab(targetId)), FIELDS_MS);
+    if (!found) throw new Error("The page does not answer");
+    const { session: _, ...focus } = found;
     return { ...focus, safe: isSafeOrigin(focus.origin) && isSafeOrigin(focus.pageOrigin) };
   }
 
@@ -102,9 +112,16 @@ export class PersonControl {
       const session = await tab.session();
       for (const event of events) {
         if (!this.control.isPerson) return false;
+        if (event.type === "dialog") {
+          await within(tab.answerDialog(event.accept), STOP_MS);
+          continue;
+        }
+        // What was meant for the page must not answer the dialog, or wait for it.
+        if (tab.blocking) return false;
         if (event.type === "text" || event.type === "key") {
-          const focus = await focusOf(tab);
+          const focus = await within(focusOf(tab), STOP_MS);
           if (
+            !focus ||
             !confirmed ||
             focus.origin !== confirmed.origin ||
             focus.pageOrigin !== confirmed.pageOrigin ||
@@ -113,17 +130,16 @@ export class PersonControl {
           ) {
             return false;
           }
-          await this.type(focus.session, event);
+          await this.type(tab, focus.session, event);
         } else if ("x" in event) {
-          await this.point(session, event);
+          if (!(await this.point(tab, session, event))) return false;
         } else {
-          await session.send("Runtime.evaluate", {
-            expression: {
-              back: "history.back()",
-              forward: "history.forward()",
-              reload: "location.reload()",
-            }[event.type],
-          });
+          const expression = {
+            back: "history.back()",
+            forward: "history.forward()",
+            reload: "location.reload()",
+          }[event.type];
+          await this.sent(tab, session.send("Runtime.evaluate", { expression }));
         }
       }
       return true;
@@ -136,25 +152,38 @@ export class PersonControl {
     return tab;
   }
 
-  private async inTabs(run: (tab: Tab) => Promise<void>): Promise<void> {
-    await Promise.all(
-      (this.engine?.tabs() ?? [])
-        // A dialog or a crash stops every script of a page.
-        .filter((tab) => !tab.blocking && !tab.crashed)
-        .map((tab) =>
-          within(
-            run(tab).catch(() => undefined),
-            FIELDS_MS,
-          ),
-        ),
+  /** Resolves with the tabs where it was not possible. */
+  private async inTabs(run: (tab: Tab) => Promise<void>): Promise<Tab[]> {
+    const missed = await Promise.all(
+      (this.engine?.tabs() ?? []).map(async (tab) => {
+        if (tab.crashed) return [];
+        // A dialog stops every script of a page.
+        if (tab.blocking) return [tab];
+        const running = run(tab).then(
+          () => true,
+          () => false,
+        );
+        return (await within(running, FIELDS_MS)) ? [] : [tab];
+      }),
     );
+    return missed.flat();
   }
 
+  /** Waits for an input, but not while a dialog that it opened holds back the answer. */
+  private async sent(tab: Tab, input: Promise<unknown>): Promise<void> {
+    const blocked = watchBlocking(tab);
+    await within(Promise.race([input, blocked.promise]), STOP_MS).finally(() => blocked.stop());
+  }
+
+  /** False when the page does not answer. */
   private async point(
+    tab: Tab,
     session: CDPSession,
     event: Extract<PersonInput, { x: number }>,
-  ): Promise<void> {
-    const { cssVisualViewport: view } = await session.send("Page.getLayoutMetrics");
+  ): Promise<boolean> {
+    const metrics = await within(session.send("Page.getLayoutMetrics"), STOP_MS);
+    if (!metrics) return false;
+    const view = metrics.cssVisualViewport;
     const params: Protocol.Input.DispatchMouseEventRequest = {
       type: (
         {
@@ -170,34 +199,40 @@ export class PersonControl {
     };
     if (event.type === "down" || event.type === "up") {
       Object.assign(params, { button: "left", clickCount: event.clicks });
-      if (event.type === "down") {
+      this.pressed = event.type === "down";
+      if (this.pressed) {
         params.buttons = 1;
         this.control.values.endKeys();
       }
     }
+    if (event.type === "move" && this.pressed)
+      Object.assign(params, { button: "left", buttons: 1 });
     if (event.type === "wheel") Object.assign(params, { deltaX: event.dx, deltaY: event.dy });
-    // A dialog that it opens holds back the answer until it is closed.
-    await within(session.send("Input.dispatchMouseEvent", params), STOP_MS);
+    await this.sent(tab, session.send("Input.dispatchMouseEvent", params));
+    return true;
   }
 
   private async type(
+    tab: Tab,
     session: CDPSession,
     event: Extract<PersonInput, { type: "text" | "key" }>,
   ): Promise<void> {
     const { values } = this.control;
     if (event.type === "key") {
       noteKey(values, event);
-      return this.press(session, event.key, event.modifiers);
+      return this.press(tab, session, event.key, event.modifiers);
     }
     values.key(event.text);
     if (event.text.length <= MAX_KEYS && /^[\x20-\x7e]+$/.test(event.text)) {
-      for (const letter of event.text) await this.press(session, letter, 0);
+      for (const letter of event.text) {
+        if (!tab.blocking) await this.press(tab, session, letter, 0);
+      }
     } else {
-      await within(session.send("Input.insertText", { text: event.text }), STOP_MS);
+      await this.sent(tab, session.send("Input.insertText", { text: event.text }));
     }
   }
 
-  private async press(session: CDPSession, key: string, held: number): Promise<void> {
+  private async press(tab: Tab, session: CDPSession, key: string, held: number): Promise<void> {
     const { stroke, modifiers } = chordStroke(key, held);
     const common = strokeEvent(stroke, modifiers);
     const down = session.send("Input.dispatchKeyEvent", {
@@ -206,8 +241,9 @@ export class PersonControl {
         ? { type: "rawKeyDown" }
         : { type: "keyDown", text: stroke.text, unmodifiedText: stroke.text }),
     });
-    await within(down, STOP_MS);
-    await within(session.send("Input.dispatchKeyEvent", { ...common, type: "keyUp" }), STOP_MS);
+    await this.sent(tab, down);
+    if (tab.blocking) return;
+    await this.sent(tab, session.send("Input.dispatchKeyEvent", { ...common, type: "keyUp" }));
   }
 
   /** One after the other, so that nothing typed arrives after the browser was handed back. */

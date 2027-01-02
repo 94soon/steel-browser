@@ -161,6 +161,8 @@ async function routes(server: FastifyInstance) {
       handleGetSessionStream(server, request, reply),
   );
 
+  /** Tabs of which something was not recorded, so that changes alone can't be replayed. */
+  const gaps = new Set<unknown>();
   server.post(
     "/events",
     {
@@ -176,6 +178,7 @@ async function routes(server: FastifyInstance) {
       // What a person does is not recorded. The extension starts over with a full picture of the
       // page when its next events are kept again.
       if (server.cdpService.humanControl?.isPerson) {
+        gaps.add(request.body.tabId);
         return reply.send({ status: "ok", kept: false });
       }
       server.cdpService.getInstrumentationLogger().record({
@@ -190,7 +193,8 @@ async function routes(server: FastifyInstance) {
         request.body.tabId,
         Number(request.headers["content-length"]) || JSON.stringify(request.body.events).length,
       );
-      return reply.send({ status: "ok" });
+      const startOver = gaps.delete(request.body.tabId);
+      return reply.send({ status: "ok", ...(startOver && { startOver }) });
     },
   );
 

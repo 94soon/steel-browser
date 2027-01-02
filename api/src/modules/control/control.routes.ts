@@ -47,7 +47,8 @@ async function routes(server: FastifyInstance) {
     if (!body.success) return refuse(reply, 400, "invalid_request");
     if (!person.control.isPerson) return refuse(reply, 409, "not_in_control");
     const { target, events, confirmed } = body.data;
-    return { done: await person.input(target, events, confirmed) };
+    const done = await person.input(target, events, confirmed);
+    return { done, dialog: person.state().dialog };
   });
 }
 

@@ -100,9 +100,14 @@ describe("session recording", () => {
     control.give("person");
     expect((await save({ events: ["secret"] })).json()).toEqual({ status: "ok", kept: false });
     control.give("ai");
-    await save({ events: ["a"] });
-    expect((await load("first")).json().batches.map((batch) => batch.events)).toEqual([["a"]]);
-    expect(emit).toHaveBeenCalledTimes(1);
+    // The recorder then sends a full picture of the page, once.
+    expect((await save({ events: ["a"] })).json()).toEqual({ status: "ok", startOver: true });
+    expect((await save({ events: ["b"] })).json()).toEqual({ status: "ok" });
+    expect((await load("first")).json().batches.map((batch) => batch.events)).toEqual([
+      ["a"],
+      ["b"],
+    ]);
+    expect(emit).toHaveBeenCalledTimes(2);
   });
 
   test("stops keeping events at the size limit", async () => {

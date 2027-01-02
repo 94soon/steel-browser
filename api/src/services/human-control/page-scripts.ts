@@ -23,19 +23,23 @@ const FIELDS = `(() => {
 
 const VALUE_OF = `(field) => ("value" in field ? field.value : field.innerText || "")`;
 
-/** Notes what the fields hold before the person starts. */
+/** Notes what the fields hold before the person starts. Asked again, it keeps the first answer. */
 export const REMEMBER_FIELDS = `function () {
   const state = ${STATE};
   const valueOf = ${VALUE_OF};
-  for (const field of ${FIELDS}) state.before.set(field, valueOf(field));
+  for (const field of ${FIELDS}) {
+    if (!state.before.has(field)) state.before.set(field, valueOf(field));
+  }
 }`;
 
 /** The fields that hold something else than before, also when a keypad on the page filled them. */
 export const CHANGED_FIELDS = `function () {
   const state = ${STATE};
   const valueOf = ${VALUE_OF};
+  const known = state.before;
+  state.before = new WeakMap();
   return ${FIELDS}.filter((field) => {
-    const before = state.before.get(field) ?? ("value" in field ? field.defaultValue : valueOf(field));
+    const before = known.get(field) ?? ("value" in field ? field.defaultValue : valueOf(field));
     const value = valueOf(field);
     if (!value.trim() || value === before) return false;
     state.touched.add(field);
@@ -151,7 +155,8 @@ export const FOCUS = `function () {
     frame,
     editable,
     password: element instanceof HTMLInputElement && element.type === "password",
-    origin: location.origin,
+    // Unlike that of the address, it is the one of the page around an about:blank frame.
+    origin: self.origin,
   };
 }`;
 

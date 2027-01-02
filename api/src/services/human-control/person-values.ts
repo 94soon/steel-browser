@@ -1,15 +1,16 @@
-import { maskValues } from "../cdp/instrumentation/redact.js";
+import { isLongEnough, maskValues } from "../cdp/instrumentation/redact.js";
 import { SECRET_MASK, htmlForms } from "../commands/secrets.js";
 
-/** Shorter ones would hide parts of ordinary words. They stay hidden inside their own field. */
-const MIN_LENGTH = 4;
 /** Longer ones are only hidden as they are written, because a loose pattern gets slow. */
 const MAX_LOOSE_LENGTH = 100;
-/** A page may search for each letter, so what was there in between is hidden too, up to this. */
+/** A page may search for each letter, so what was there in between is hidden too. */
+const MIN_DRAFT_LENGTH = 4;
 const MAX_DRAFT_LENGTH = 32;
 const REF = /(\[ref=e\d+\])/;
 
 const withoutGaps = (text: string) => text.replace(/[\s-]+/g, "");
+/** Shorter ones would hide parts of ordinary words. They stay hidden inside their own field. */
+const canHide = (value: string) => isLongEnough(withoutGaps(value));
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
 
 /** The value with any spaces and dashes between its letters, as in 4111 1111 or 4111-1111. */
@@ -41,7 +42,7 @@ export class PersonValues {
     for (const line of text.split(/[\r\n]+/)) {
       const value = line.trim();
       if (value) this.any = true;
-      if (withoutGaps(value).length < MIN_LENGTH || this.values.has(value)) continue;
+      if (!canHide(value) || this.values.has(value)) continue;
       this.values.add(value);
       this.mask = undefined;
     }
@@ -52,9 +53,9 @@ export class PersonValues {
     const previous = this.last;
     this.last = text.trim();
     if (previous && this.last !== previous && this.last.startsWith(previous)) {
-      if (this.values.delete(previous) && previous.length <= MAX_DRAFT_LENGTH) {
-        this.drafts.add(previous);
-      }
+      const { length } = previous;
+      const isDraft = length >= MIN_DRAFT_LENGTH && length <= MAX_DRAFT_LENGTH;
+      if (this.values.delete(previous) && isDraft) this.drafts.add(previous);
     }
     this.add(text);
   }
@@ -80,7 +81,7 @@ export class PersonValues {
   /** For finding the values on a page. Without spaces and dashes, in lower case. */
   forSearch(): string[] {
     const all = [...this.values, this.keys].map((value) => withoutGaps(value).toLowerCase());
-    return [...new Set(all.filter(({ length }) => length >= MIN_LENGTH))];
+    return [...new Set(all.filter(canHide))];
   }
 
   hide(text: string): string {
@@ -99,7 +100,7 @@ export class PersonValues {
 
   private createMask(): (text: string) => string {
     const values = [...this.values, this.keys.trim()]
-      .filter((value) => withoutGaps(value).length >= MIN_LENGTH)
+      .filter(canHide)
       // So that a value is hidden whole when another one is a part of it.
       .sort((a, b) => b.length - a.length);
     if (values.length === 0) return (text) => text;

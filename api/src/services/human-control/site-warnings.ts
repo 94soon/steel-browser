@@ -1,8 +1,11 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { within } from "../commands/results.js";
 
 const MAX_WARNINGS = 50;
 const MAX_LOOKUPS = 20;
+/** An answer for the AI waits this long for a lookup. */
+const LOOKUP_MS = 1000;
 const KNOWN_MS = 60_000;
 
 /** The same addresses as in the manager's firewall, except this container itself. */
@@ -50,6 +53,8 @@ export class SiteWarnings {
   private readonly known = new Map<string, { reason?: WarningReason; until: number }>();
   private readonly pending = new Map<string, Promise<void>>();
   private session = 0;
+  /** Counts how often a person stopped using the browser. */
+  private turn = 0;
 
   constructor(
     private readonly resolve: (host: string) => Promise<string[]> = resolveAll,
@@ -66,7 +71,7 @@ export class SiteWarnings {
     if (known && known.until > this.now()) return this.warn(host, known.reason);
     // A page that tries many names must not keep the resolver busy.
     if (this.pending.has(host) || this.pending.size >= MAX_LOOKUPS) return;
-    const { session } = this;
+    const { session, turn } = this;
     const looking = (isIP(host) ? Promise.resolve([host]) : this.resolve(host))
       .then(reasonFor, () => undefined)
       .then((reason) => {
@@ -74,7 +79,7 @@ export class SiteWarnings {
         this.pending.delete(host);
         if (this.known.size > 1000) this.known.clear();
         this.known.set(host, { reason, until: this.now() + KNOWN_MS });
-        this.warn(host, reason);
+        this.warn(host, reason, turn === this.turn);
       });
     this.pending.set(host, looking);
   }
@@ -84,14 +89,15 @@ export class SiteWarnings {
     return [...this.entries].reverse();
   }
 
-  /** What the AI was not told yet. Waits for the sites that are being looked up. */
-  async news(): Promise<SiteWarning[]> {
-    await Promise.all(this.pending.values());
+  /** What the AI was not told yet. Waits this long for the sites that are being looked up. */
+  async news(waitMs = LOOKUP_MS): Promise<SiteWarning[]> {
+    await within(Promise.all(this.pending.values()), waitMs);
     return this.untold.splice(0);
   }
 
   /** What happened while the person used the browser is not for the AI. */
   forget(): void {
+    this.turn++;
     this.untold = [];
   }
 
@@ -103,7 +109,7 @@ export class SiteWarnings {
     this.pending.clear();
   }
 
-  private warn(site: string, reason: WarningReason | undefined): void {
+  private warn(site: string, reason: WarningReason | undefined, forAi = true): void {
     if (!reason) return;
     const at = new Date(this.now()).toISOString();
     const last = this.entries.find((entry) => entry.site === site && entry.reason === reason);
@@ -115,7 +121,7 @@ export class SiteWarnings {
       this.entries.push({ at, count: 1, site, reason });
       if (this.entries.length > MAX_WARNINGS) this.entries.shift();
     }
-    if (!this.untold.some((entry) => entry.site === site)) {
+    if (forAi && !this.untold.some((entry) => entry.site === site)) {
       this.untold.push({ at, count: 1, site, reason });
       if (this.untold.length > MAX_WARNINGS) this.untold.shift();
     }

@@ -76,3 +76,19 @@ test("keeps what happened with a person from the AI, and nothing for the next se
   await new Promise((resolve) => setImmediate(resolve));
   expect([sites.list(), await sites.news()]).toEqual([[], []]);
 });
+
+test("does not lose what it finds after the answer was sent", async () => {
+  let found = (_: string[]) => {};
+  const sites = new SiteWarnings(() => new Promise((resolve) => (found = resolve)));
+  sites.failed("https://slow.test/");
+  expect(await sites.news(1)).toEqual([]);
+  found(["0.0.0.0"]);
+  expect(await sites.news()).toHaveLength(1);
+
+  // Unless it was the person who went there.
+  sites.failed("https://private.test/");
+  sites.forget();
+  found(["10.0.0.1"]);
+  expect(await sites.news()).toEqual([]);
+  expect(sites.list()).toHaveLength(2);
+});

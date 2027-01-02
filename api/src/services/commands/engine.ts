@@ -8,7 +8,7 @@ import {
   type CommandRequest,
 } from "./commands.js";
 import { dialogHint, openDialog, type Dialog } from "./dialogs.js";
-import { statusFor, type RequestErrorCode } from "./errors.js";
+import { CommandError, statusFor, type RequestErrorCode } from "./errors.js";
 import {
   crashedTab,
   dialogNote,
@@ -27,6 +27,7 @@ import {
   type LegacyControl,
   type LegacyRequest,
 } from "./legacy.js";
+import { noteChangedFields } from "../human-control/fields.js";
 import { needsPerson } from "../human-control/needs-person.js";
 import { hideIn } from "../human-control/person-values.js";
 import { isFinal, type ErrorInfo, type Execution, type ExecutionState } from "./records.js";
@@ -56,6 +57,11 @@ const MAX_IDEMPOTENCY_KEY = 255;
 /** After a person used the browser, one of these has to come before the next change. */
 const SHOWS_PAGE = new Set(["snapshot", "navigate", "screenshot"]);
 
+/** These may run on a page that does not answer any more. */
+const LEAVES_PAGE = new Set(["navigate", "reload", "tab", "dialog"]);
+
+const MAX_DIALOG_TEXT = 500;
+
 const READ_FIRST = {
   person: "A person used the browser, so the page may be another one now. Read it first.",
   paused: "The browser was paused, so the page may have changed. Read it first.",
@@ -63,7 +69,9 @@ const READ_FIRST = {
 
 function changesBeforeReading(commands: Command[]): boolean {
   const first = commands.findIndex((command) => SHOWS_PAGE.has(command.command));
-  return commands.slice(0, first < 0 ? undefined : first).some(isMutating);
+  const before = commands.slice(0, first < 0 ? undefined : first);
+  // An open dialog has to be answered before the page can be read.
+  return before.some((command) => isMutating(command) && command.command !== "dialog");
 }
 
 export interface EngineOptions {
@@ -235,6 +243,17 @@ export class CommandEngine {
 
   tabs(): Tab[] {
     return this.active?.tabs.list() ?? [];
+  }
+
+  /** The dialog that holds up a tab, for the person who uses the browser. */
+  openDialog(): { target: string; type: string; message: string } | undefined {
+    for (const tab of this.tabs()) {
+      const dialog = tab.blocking && openDialogOn(this.active!, tab.id);
+      if (!dialog) continue;
+      const { type, message } = dialog;
+      return { target: tab.targetId, type, message: message.slice(0, MAX_DIALOG_TEXT) };
+    }
+    return undefined;
   }
 
   /** True while a file arrives. Pausing then would break it off. */
@@ -609,7 +628,8 @@ export class CommandEngine {
       job.tab = undefined;
       execution.ran++;
       const ctx = this.context(active, job);
-      const result = await this.track(active, job, command, ctx, execute(ctx, command));
+      const work = this.checkTabs(command.command).then(() => execute(ctx, command));
+      const result = await this.track(active, job, command, ctx, work);
       if (!result) {
         return;
       }
@@ -628,7 +648,9 @@ export class CommandEngine {
       }
       job.touched = false;
       const ctx = this.context(active, job);
-      const observed = await this.track(active, job, null, ctx, observe(ctx, job.observe));
+      const { observe: options } = job;
+      const work = this.checkTabs("observe").then(() => observe(ctx, options));
+      const observed = await this.track(active, job, null, ctx, work);
       if (!observed) {
         return;
       }
@@ -638,10 +660,7 @@ export class CommandEngine {
       return;
     }
     execution.page = (await within(pageInfo(active, execution.tab), STEP_MS)) ?? null;
-    const blocked = await within(
-      this.host.control?.warnings.news() ?? Promise.resolve([]),
-      STEP_MS,
-    );
+    const blocked = await this.host.control?.warnings.news();
     if (blocked?.length) {
       execution.blockedSites = blocked.map(({ site, reason }) => ({ site, reason }));
     }
@@ -653,6 +672,28 @@ export class CommandEngine {
       execution,
       execution.results.every((result) => result.ok) ? "completed" : "failed",
     );
+  }
+
+  /** Looks for what the person typed in tabs where that was not possible before. */
+  private async checkTabs(command: string): Promise<void> {
+    const { control } = this.host;
+    for (const tab of control?.unchecked ?? []) {
+      // After a crash the page starts again, without what was in its fields.
+      if (tab.closed || tab.crashed) control!.unchecked.delete(tab);
+      // While a dialog is open, commands can do nothing but answer it.
+      if (!control!.unchecked.has(tab) || tab.blocking) continue;
+      const checking = noteChangedFields(tab, control!.values).then(
+        () => true,
+        () => false,
+      );
+      if (await within(checking, STEP_MS)) control!.unchecked.delete(tab);
+      else if (!LEAVES_PAGE.has(command)) {
+        throw new CommandError(
+          "hidden_from_ai",
+          "A person used this browser, and a page does not answer, so what they typed can't be hidden yet. Try again, or navigate to another page.",
+        );
+      }
+    }
   }
 
   /** Notes what the page needs from a person, for the AI and for whoever watches. */

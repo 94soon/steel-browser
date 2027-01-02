@@ -23,6 +23,12 @@ const PAGES: Record<string, string> = {
     <p>Sent to 482913</p>`,
   [`${SITE}/pay`]: `<!doctype html><title>Pay</title><iframe src="${FRAME}/card"></iframe>`,
   [`${FRAME}/card`]: `<!doctype html><input id="card" aria-label="Card">`,
+  [`${SITE}/ask`]: `<!doctype html><title>Ask</title><input id="cvc" aria-label="CVC">
+    <button style="position: fixed; inset: 50% 0 0 0" onclick="document.title = confirm('Send it?') ? 'Sent' : 'Not sent'">Send</button>`,
+  [`${SITE}/drag`]: `<!doctype html><title>Drag</title>
+    <script>onmousemove = (event) => { document.title = "Moved with " + event.buttons }</script>`,
+  [`${SITE}/editor`]: `<!doctype html><title>Editor</title><iframe></iframe>
+    <script>frames[0].document.write('<input id="inner" autofocus>')</script>`,
   [`${SITE}/qr`]: `<!doctype html><title>QR</title><canvas id="login-qr" width="200" height="200"></canvas>
     <script>const c = document.querySelector("canvas").getContext("2d"); c.fillRect(0, 0, 90, 90)</script>`,
   ["http://plain.test/"]: `<!doctype html><title>Plain</title><input id="name">`,
@@ -195,6 +201,81 @@ describe.skipIf(!chrome)("a person in control of the browser", () => {
     );
     await person.switchTo("ai");
     expect(await snapshot()).not.toContain("4111");
+  });
+
+  test("a frame without an address of its own counts as the page around it", async () => {
+    await open(`${SITE}/editor`);
+    await person.switchTo("person");
+    const frame = page.frames()[1]!;
+    await page.focus("iframe");
+    await frame.focus("#inner");
+    expect(await person.focus(targetId())).toMatchObject({ origin: SITE, safe: true });
+    expect(await type("hello")).toBe(true);
+  });
+
+  test("taking control twice does not reveal what was typed before", async () => {
+    await open(`${SITE}/login`);
+    await person.switchTo("person");
+    await page.focus("#cvc");
+    await type("123");
+    await person.switchTo("person");
+    await person.switchTo("ai");
+    const { results } = await run({ command: "get", what: "value", target: "#cvc" });
+    expect(results[0].masked).toBe(true);
+  });
+
+  test("the person answers a dialog, and nothing else reaches the page before", async () => {
+    await open(`${SITE}/ask`);
+    await person.switchTo("person");
+    const at = { x: 0.5, y: 0.8, modifiers: 0, clicks: 1 };
+    const click: PersonInput[] = [
+      { type: "down", ...at },
+      { type: "up", ...at },
+    ];
+    const started = Date.now();
+    expect(await person.input(targetId(), click)).toBe(true);
+    const target = targetId();
+    expect(person.state().dialog).toEqual({ target, type: "confirm", message: "Send it?" });
+    expect(await person.input(target, [{ type: "reload" }])).toBe(false);
+    expect(await person.input(target, [{ type: "dialog", accept: true }])).toBe(true);
+    await expect.poll(() => page.title()).toBe("Sent");
+    expect(person.state().dialog).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  test("what was typed stays hidden when a dialog was open at the hand-back", async () => {
+    await open(`${SITE}/ask`);
+    await person.switchTo("person");
+    await page.focus("#cvc");
+    await type("123");
+    const at = { x: 0.5, y: 0.8, modifiers: 0, clicks: 1 };
+    await person.input(targetId(), [
+      { type: "down", ...at },
+      { type: "up", ...at },
+    ]);
+    await person.switchTo("ai");
+    expect(person.state().dialog).toBeUndefined();
+    const refused = await run({ command: "snapshot" });
+    expect(refused.results[0].error.code).toBe("dialog_pending");
+    const { results } = await run(
+      { command: "dialog", dialog: refused.dialog.id, action: "dismiss" },
+      { command: "snapshot" },
+      { command: "get", what: "value", target: "#cvc" },
+    );
+    expect(results[2].masked).toBe(true);
+    expect(JSON.stringify(results)).not.toContain("123");
+  });
+
+  test("dragging holds the button down", async () => {
+    await open(`${SITE}/drag`);
+    await person.switchTo("person");
+    const at = { x: 0.5, y: 0.5, modifiers: 0 };
+    await person.input(targetId(), [{ type: "down", ...at, clicks: 1 }]);
+    await person.input(targetId(), [{ type: "move", ...at, x: 0.6 }]);
+    await expect.poll(() => page.title()).toBe("Moved with 1");
+    await person.input(targetId(), [{ type: "up", ...at, clicks: 1 }]);
+    await person.input(targetId(), [{ type: "move", ...at, x: 0.7 }]);
+    await expect.poll(() => page.title()).toBe("Moved with 0");
   });
 
   test("nothing can be typed into a page without HTTPS", async () => {
