@@ -1,16 +1,23 @@
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import {
   getDocument,
+  PDFDataRangeTransport,
   VerbosityLevel,
   type PDFDocumentProxy,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
-// Node runs this file as it is in the tests, so it may import only types from other files.
 import type { PdfAnswer, PdfProblem, PdfRequest } from "./read-pdf.js";
 
-const MAX_BYTES = 50 * 1024 * 1024;
+// Node runs the TypeScript files as they are in the tests, and only types vanish from an import.
+const layout = `./layout.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`;
+const { layOut } = (await import(layout)) as typeof import("./layout.js");
+
+/** pdf.js sets aside as much memory as the file is long, and uses what it reads of it. */
+const MAX_BYTES = 1024 * 1024 * 1024;
+
+const CHUNK_BYTES = 256 * 1024;
 
 const PDFJS = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
 
@@ -31,19 +38,30 @@ async function textOf(document: PDFDocumentProxy, number: number): Promise<strin
   const page = await document.getPage(number);
   const { items } = await page.getTextContent();
   page.cleanup();
-  return items
-    .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
-    .join("")
+  return layOut(items.filter((item) => "str" in item))
     .replace(CONTROL_CHARACTERS, "")
     .trim();
 }
 
-async function read({ path, page: firstPage, maxChars }: PdfRequest): Promise<PdfAnswer> {
-  if ((await stat(path)).size > MAX_BYTES) {
-    return problem("too_large", `The PDF is larger than ${MAX_BYTES / 1024 / 1024} MB.`);
+async function read(request: PdfRequest): Promise<PdfAnswer> {
+  const { path, page: firstPage, maxChars, password } = request;
+  const file = await open(path);
+  const { size } = await file.stat();
+  if (size > MAX_BYTES) {
+    return problem("too_large", `The PDF is larger than ${MAX_BYTES / 1024 ** 3} GB.`);
   }
+  // Only the parts that the pages need are read, so a long file costs no more than a short one.
+  const range = new PDFDataRangeTransport(size, null);
+  range.requestDataRange = (begin, end) => {
+    const bytes = new Uint8Array(end - begin);
+    void file.read(bytes, 0, bytes.length, begin).then(() => range.onDataRange(begin, bytes));
+  };
   const document = await getDocument({
-    data: new Uint8Array(await readFile(path)),
+    range,
+    password,
+    rangeChunkSize: CHUNK_BYTES,
+    disableAutoFetch: true,
+    disableStream: true,
     cMapUrl: CHARACTER_MAPS,
     standardFontDataUrl: STANDARD_FONTS,
     disableFontFace: true,

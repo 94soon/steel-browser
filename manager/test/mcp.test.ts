@@ -490,6 +490,22 @@ describe("tools", () => {
     expect(outdated.text).toContain("Call open_browser");
   });
 
+  it("returns a page of a PDF as a picture", async () => {
+    const { key, browser } = await openBrowser();
+    const picture = { data: "UklGRg==", format: "webp", pages: 9, firstPage: 4, lastPage: 4 };
+    browser.answer = execution({
+      results: [{ command: "read_pdf", ok: true, effect: "none", download: "f-2", ...picture }],
+    });
+    const { content } = await tool("screenshot", { browser_key: key, file: "f-2", pdf_page: 4 });
+    expect(JSON.parse(browser.requests[0]!.body).commands).toEqual([
+      { command: "read_pdf", picture: true, file: "f-2", page: 4 },
+    ]);
+    expect(content).toEqual([
+      { type: "image", data: picture.data, mimeType: "image/webp" },
+      { type: "text", text: "This is page 4 of 9 of f-2." },
+    ]);
+  });
+
   it("waits for steps that take long", async () => {
     const { key, browser } = await openBrowser();
     browser.answer = (url: string) =>
@@ -639,7 +655,7 @@ describe("describing a page", () => {
     };
     const [scanFacts] = describePdf(scan);
     expect(scanFacts).toContain("scans");
-    expect(scanFacts).not.toContain("pdf_page");
+    expect(scanFacts).toContain('screenshot, file "f-1", pdf_page 1');
 
     // The rest of a long page comes before the next page.
     const long = { ...scan, value: "a".repeat(MAX_TEXT + 1), pages: 2, hasText: true };
@@ -649,6 +665,8 @@ describe("describing a page", () => {
 
     const error = { code: "pdf_unreadable", reason: "no_page", message: "It has 9 pages." };
     expect(describePdf({ ok: false, error })[0]).not.toContain("No tool");
+    const locked = { code: "pdf_unreadable", reason: "password", message: "It is locked." };
+    expect(describePdf({ ok: false, error: locked })[0]).toContain("type the password into that tab");
   });
 
   it("drops empty containers but no text", () => {

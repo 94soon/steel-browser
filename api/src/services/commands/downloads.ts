@@ -8,6 +8,8 @@ type DownloadProgress = Protocol.Browser.DownloadProgressEvent & { filePath?: st
 export interface Download {
   id: string;
   file: string;
+  url: string;
+  startedAt: number;
   /** The tab's target for a download of its top page, another frame's ID for the rest. */
   frameId: string;
   state?: "completed" | "canceled";
@@ -17,15 +19,23 @@ export interface Download {
   replaced: boolean;
   /** A wait has returned it. */
   taken: boolean;
+  /** What the user typed to open it. It never leaves this process, and no result may show it. */
+  password?: string;
+  /** Resolves once it is over, and whatever had to follow is done too. */
+  done: Promise<void>;
 }
 
 /** The files that the session's tabs downloaded, oldest first. */
 export class Downloads {
   private readonly items = new Map<string, Download>();
   private session: CDPSession | null = null;
+  private readonly finish = new WeakMap<Download, () => void>();
   private started = 0;
 
-  constructor(private readonly nextId: () => string) {}
+  constructor(
+    private readonly nextId: () => string,
+    private readonly saved: (download: Download) => Promise<unknown> = async () => undefined,
+  ) {}
 
   /** Follows the session that turned Chrome's download events on. */
   attach(session: CDPSession | null) {
@@ -62,8 +72,8 @@ export class Downloads {
     return [...this.items.values()].find((item) => !item.taken);
   }
 
-  latest(): Download | undefined {
-    return [...this.items.values()].at(-1);
+  latest(frameId?: string): Download | undefined {
+    return [...this.items.values()].findLast((item) => !frameId || item.frameId === frameId);
   }
 
   /** True while a file is arriving. */
@@ -73,13 +83,19 @@ export class Downloads {
 
   private readonly onStarted = (event: Protocol.Browser.DownloadWillBeginEvent) => {
     this.started++;
-    this.items.set(event.guid, {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const download: Download = {
       id: this.nextId(),
       file: event.suggestedFilename,
+      url: event.url,
+      startedAt: Date.now(),
       frameId: event.frameId,
       replaced: false,
       taken: false,
-    });
+      done: promise,
+    };
+    this.finish.set(download, resolve);
+    this.items.set(event.guid, download);
     if (this.items.size > KEPT_DOWNLOADS) {
       this.items.delete(this.items.keys().next().value!);
     }
@@ -92,7 +108,9 @@ export class Downloads {
     }
     download.state = event.state;
     download.bytes = event.receivedBytes;
-    if (!event.filePath) {
+    const finish = this.finish.get(download)!;
+    if (!event.filePath || event.state !== "completed") {
+      finish();
       return;
     }
     for (const earlier of this.items.values()) {
@@ -101,6 +119,9 @@ export class Downloads {
       }
     }
     download.path = event.filePath;
+    void this.saved(download)
+      .catch(() => undefined)
+      .then(finish);
   };
 }
 

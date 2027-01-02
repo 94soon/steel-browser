@@ -8,6 +8,7 @@ import { BrowserTools } from "./mcp/tools.js";
 import { SqliteUsedTokens } from "./mcp/used-tokens.js";
 import { SigningKeys } from "./mcp/view-channel.js";
 import { ChromeWatch } from "./chrome-watch.js";
+import { DiskWatch } from "./disk-watch.js";
 import { dockerRunner } from "./runners/from-config.js";
 import { SqliteSessionStore } from "./session-store.js";
 import { SessionManager } from "./sessions.js";
@@ -49,6 +50,7 @@ const usedTokens = new SqliteUsedTokens(store?.path);
 const sessions = new SessionManager(runner, config, log, store);
 const authenticate = apiKeyAuthenticator(config.API_KEY);
 const chrome = new ChromeWatch(runner, log);
+const disk = new DiskWatch(runner, sessions, config.BROWSER_DISK_MB, log);
 const app = await buildApp({ sessions, authenticate, chrome, loggerInstance: log });
 const tools = await BrowserTools.create({
   sessions,
@@ -71,6 +73,7 @@ const requests = new OpenRequests([app.server, mcp.server]);
 /** Docker sends this before it replaces the container. The browsers stay open for the next one. */
 async function handOver(): Promise<void> {
   chrome.stop();
+  disk.stop();
   sessions.refuseNew();
   tools.close();
   await requests.answered(MAX_DRAIN_MS);
@@ -81,6 +84,7 @@ async function handOver(): Promise<void> {
 /** Ctrl+C, or stop.sh. */
 async function endEverything(): Promise<void> {
   chrome.stop();
+  disk.stop();
   tools.close();
   await sessions.close();
   await Promise.all([app.close(), mcp.close()]);
@@ -110,6 +114,7 @@ for (const [signal, stop] of [
 try {
   await sessions.start();
   chrome.start();
+  disk.start();
   await app.listen({ host: config.HOST, port: config.PORT });
   await mcp.listen({ host: config.HOST, port: config.MCP_PORT });
 } catch (error) {

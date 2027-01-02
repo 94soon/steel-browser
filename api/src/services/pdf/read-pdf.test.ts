@@ -1,4 +1,4 @@
-import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { deflateSync } from "node:zlib";
 import { join } from "node:path";
@@ -50,16 +50,40 @@ describe("readPdf", () => {
   });
 
   test.each([
-    ["password", pdf([["Secret"]], { locked: true }), 1],
+    ["password", pdf([["Secret"]], { password: "open" }), 1],
     ["invalid", Buffer.from("<html>Please sign in</html>"), 1],
     ["no_page", pdf([["Only page"]]), 2],
   ])("names the problem: %s", async (problem, file, page) => {
     await expect(read(file, { page })).rejects.toMatchObject({ name: "PdfError", problem });
   });
 
+  test("opens a locked file with its password", async () => {
+    const { text } = await read(pdf([["Secret"]], { password: "open" }), { password: "open" });
+    expect(text).toBe("[Page 1]\nSecret");
+  });
+
+  test("reads a file that is larger than the memory it may use", async () => {
+    const file = pdf([["Far away"]]);
+    const head = "%PDF-1.4\n1 0 obj 0 endobj 2 0 obj 0 endobj\n";
+    await writeFile(path, head);
+    const gap = 400 * 1024 * 1024;
+    await truncate(path, gap);
+    // Every address in the file moves by the gap that was put in front.
+    const moved = file
+      .toString("latin1")
+      .replace(
+        /^(\d{10}) 00000 n/gm,
+        (_, at) => `${String(Number(at) + gap).padStart(10, "0")} 00000 n`,
+      )
+      .replace(/startxref\n(\d+)/, (_, at) => `startxref\n${Number(at) + gap}`);
+    await appendFile(path, Buffer.from(moved, "latin1"));
+    const reading = readPdf({ path, page: 1, maxChars: 1000 }, new AbortController().signal, 128);
+    expect((await reading).text).toBe("[Page 1]\nFar away");
+  });
+
   test("refuses a file that is too large without reading it", async () => {
     await writeFile(path, "%PDF-1.4");
-    await truncate(path, 51 * 1024 * 1024);
+    await truncate(path, 1025 * 1024 * 1024);
     const reading = readPdf({ path, page: 1, maxChars: 1000 }, new AbortController().signal);
     await expect(reading).rejects.toMatchObject({ problem: "too_large" });
   });

@@ -1,6 +1,6 @@
 import type { Page } from "puppeteer-core";
 import { describeDialog, dialogHint, type Dialog } from "../dialogs.js";
-import { describeDownloads } from "../downloads.js";
+import { describeDownloads, type Download } from "../downloads.js";
 import { CommandError } from "../errors.js";
 import type { InputContext, Watch } from "../pointer.js";
 import { isFinal } from "../records.js";
@@ -33,6 +33,8 @@ import {
 const DOWNLOAD_START_MS = 1_000;
 
 const DOWNLOAD_POLL_MS = 25;
+
+const PDF_SHOWN_MS = 8_000;
 
 export interface Context {
   active: ActiveSession;
@@ -274,31 +276,57 @@ export async function arrive(
   }
 }
 
-export async function goto(
+export interface Arrival {
+  url: string;
+  loading?: true;
+  downloads?: { id: string; file: string }[];
+}
+
+export async function goto(ctx: Context, tab: Tab, url: string): Promise<Arrival> {
+  const page = await tab.navigable();
+  touch(ctx);
+  return arriveOrDownload(ctx, tab, url, () =>
+    page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
+  );
+}
+
+/** Chrome gives up on the page when the address is a file, and then says that it downloads it. */
+export async function arriveOrDownload(
   ctx: Context,
   tab: Tab,
   url: string,
-): Promise<{ url: string; loading?: true; downloads?: { id: string; file: string }[] }> {
+  start: () => Promise<unknown>,
+): Promise<Arrival> {
   const page = await tab.navigable();
-  touch(ctx);
   const mark = ctx.active.downloads.mark();
+  const started = () =>
+    ctx.active.downloads.since(mark).filter((download) => download.frameId === tab.targetId);
+  let arrived: Awaited<ReturnType<typeof arrive>> = {};
   try {
-    const arrived = await arrive(ctx, tab, url, () =>
-      page.goto(url, { waitUntil: "load", timeout: ctx.limits.navigationTimeoutMs }),
-    );
-    return { url: page.url(), ...arrived };
+    arrived = await arrive(ctx, tab, url, start);
   } catch (error) {
     if (!(error instanceof CommandError) || error.reason !== "ERR_ABORTED") {
       throw error;
     }
-    // Chrome gives up on the page when the address is a file, and then says that it downloads it.
-    const started = () =>
-      ctx.active.downloads.since(mark).filter((download) => download.frameId === tab.targetId);
     await sleep(ctx, DOWNLOAD_START_MS, () => started().length > 0, DOWNLOAD_POLL_MS);
     if (started().length === 0) {
       throw error;
     }
-    return { url: page.url(), ...describeDownloads(started()) };
+  }
+  // Moving through the history reports the viewer's page instead of an error.
+  await pdfsShown(ctx, started());
+  return { url: page.url(), ...arrived, ...describeDownloads(started()) };
+}
+
+/** Waits for the PDFs among the downloads that take the place of a page. */
+export async function pdfsShown(ctx: Context, downloads: Download[]) {
+  const shown = downloads.map(async (download) => {
+    if (await ctx.active.pdfs.shows(download)) {
+      await download.done;
+    }
+  });
+  if (shown.length > 0) {
+    await waitWithin(ctx, Promise.all(shown), PDF_SHOWN_MS);
   }
 }
 

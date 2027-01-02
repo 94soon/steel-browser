@@ -7,6 +7,7 @@ import {
   type Protocol,
   type Target,
 } from "puppeteer-core";
+import type { Download } from "./downloads.js";
 import { CommandError } from "./errors.js";
 import { within } from "./results.js";
 
@@ -62,6 +63,8 @@ export interface HeldKey {
   name?: string;
 }
 
+export const withoutFragment = (url: string) => url.replace(/#.*/s, "");
+
 function targetIdOf(target: Target): string {
   return (target as unknown as { _targetId: string })._targetId;
 }
@@ -80,6 +83,26 @@ function connectionOf(browser: Browser): Connection | null {
   return null;
 }
 
+/** What the site answered when the tab last asked for a page. */
+interface Answer {
+  url: string;
+  pdf: boolean;
+  attachment: boolean;
+  at: number;
+}
+
+function answerOf({ response }: Protocol.Network.ResponseReceivedEvent): Answer {
+  const disposition = Object.entries(response.headers).find(
+    ([name]) => name.toLowerCase() === "content-disposition",
+  )?.[1];
+  return {
+    url: withoutFragment(response.url),
+    pdf: response.mimeType === "application/pdf",
+    attachment: /^\s*attachment/i.test(disposition ?? ""),
+    at: Date.now(),
+  };
+}
+
 interface Navigation {
   since: number;
   committed: boolean;
@@ -93,6 +116,14 @@ export class Tab {
   blocking = false;
   crashed = false;
   commits = 0;
+  committedAt = 0;
+  answer: Answer | null = null;
+  /** The PDFs that the frames of the page asked for. Chrome doesn't show or save them. */
+  readonly framedPdfs = new Set<string>();
+  /** The downloads of PDFs that the page embeds, by address. */
+  readonly savedPdfs = new Map<string, Download>();
+  /** Chrome never closes a tab itself that this opened. */
+  created = false;
   pressed: PressedButton | null = null;
   key: HeldKey | null = null;
   pointer: { x: number; y: number } | null = null;
@@ -108,12 +139,32 @@ export class Tab {
   private navigation: Navigation | null = null;
   private dialogType: string | null = null;
   private readonly requests = new Map<string, number>();
+  /** What each frame asked for before the site redirected it. */
+  private readonly asked = new Map<string, string>();
   private readonly onRequest = (event: Protocol.Network.RequestWillBeSentEvent) => {
+    if (event.type === "Document" && !event.redirectResponse) {
+      this.asked.set(event.requestId, event.request.url);
+    }
+    if (event.type === "Document" && event.frameId === this.targetId) {
+      this.answer = null;
+    }
     if (event.type && WATCHED_REQUESTS.has(event.type)) {
       if (this.requests.size >= MAX_TRACKED_REQUESTS) {
         this.requests.delete(this.requests.keys().next().value!);
       }
       this.requests.set(event.requestId, Date.now());
+    }
+  };
+  private readonly onResponse = (event: Protocol.Network.ResponseReceivedEvent) => {
+    if (event.type !== "Document") {
+      return;
+    }
+    const answer = answerOf(event);
+    if (event.frameId === this.targetId) {
+      this.answer = answer;
+    } else if (answer.pdf) {
+      this.framedPdfs.add(answer.url);
+      this.framedPdfs.add(withoutFragment(this.asked.get(event.requestId) ?? answer.url));
     }
   };
   private readonly onRequestDone = (event: { requestId: string }) => {
@@ -143,6 +194,10 @@ export class Tab {
     if (!event.frame.parentId) {
       this.crashed = false;
       this.commits++;
+      this.committedAt = Date.now();
+      this.framedPdfs.clear();
+      this.savedPdfs.clear();
+      this.asked.clear();
       if (this.navigation) {
         this.navigation.committed = true;
         this.navigation.loaderId = event.frame.loaderId;
@@ -214,6 +269,16 @@ export class Tab {
       this.settle();
     }
     return this.navigation !== null;
+  }
+
+  /** Whether the site answered since then with something that didn't become a page. */
+  answeredWithFile(since: number): boolean {
+    return !!this.answer && this.answer.at >= since && this.answer.at > this.committedAt;
+  }
+
+  /** When the page that is loading now was asked for, or 0. */
+  get navigatingSince(): number {
+    return this.navigating ? this.navigation!.since : 0;
   }
 
   navigated(): Promise<void> {
@@ -440,6 +505,7 @@ export class Tab {
     this.client?.off("Page.lifecycleEvent", this.onLifecycle);
     this.client?.off("Inspector.targetCrashed", this.onCrashed);
     this.client?.off("Network.requestWillBeSent", this.onRequest);
+    this.client?.off("Network.responseReceived", this.onResponse);
     this.client?.off("Network.loadingFinished", this.onRequestDone);
     this.client?.off("Network.loadingFailed", this.onRequestDone);
     this.client = null;
@@ -459,6 +525,7 @@ export class Tab {
     client.on("Page.lifecycleEvent", this.onLifecycle);
     client.on("Inspector.targetCrashed", this.onCrashed);
     client.on("Network.requestWillBeSent", this.onRequest);
+    client.on("Network.responseReceived", this.onResponse);
     client.on("Network.loadingFinished", this.onRequestDone);
     client.on("Network.loadingFailed", this.onRequestDone);
     this.client = client;
@@ -595,6 +662,11 @@ export class TabRegistry {
   private readonly tabs = new Map<string, Tab>();
   private readonly byTarget = new Map<string, Tab>();
   private readonly arriving = new Map<string, number>();
+  /**
+   * Tabs that Chrome closed again because their address was a file. They vanish before Chrome
+   * reliably tells what the site answered.
+   */
+  private readonly vanished = new Set<string>();
   private readonly onCreated = (target: Target) => {
     this.track(target);
   };
@@ -616,7 +688,9 @@ export class TabRegistry {
     }
   };
   private readonly onGone = ({ targetId }: Protocol.Target.TargetDestroyedEvent) => {
-    this.arriving.delete(targetId);
+    if (this.arriving.delete(targetId)) {
+      this.vanished.add(targetId);
+    }
   };
 
   constructor(
@@ -651,6 +725,7 @@ export class TabRegistry {
     this.connection?.off("Target.targetCreated", this.onArriving);
     this.connection?.off("Target.targetDestroyed", this.onGone);
     this.arriving.clear();
+    this.vanished.clear();
     this.connection = null;
     for (const tab of this.tabs.values()) {
       tab.close();
@@ -693,6 +768,18 @@ export class TabRegistry {
 
   get(id: string): Tab | undefined {
     return this.tabs.get(id);
+  }
+
+  byTargetId(targetId: string): Tab | undefined {
+    return this.byTarget.get(targetId);
+  }
+
+  hasVanished(targetId: string): boolean {
+    return this.vanished.has(targetId);
+  }
+
+  countVanished(): number {
+    return this.vanished.size;
   }
 
   list(): Tab[] {
@@ -758,6 +845,7 @@ export class TabRegistry {
     if (!tab) {
       throw new CommandError("tab_not_found", "The new tab closed before it could be used.");
     }
+    tab.created = true;
     return tab;
   }
 
@@ -797,6 +885,7 @@ export class TabRegistry {
       stop();
     }
     this.untrack(tab.targetId);
+    this.vanished.delete(tab.targetId);
   }
 
   private controlSession(): Promise<CDPSession> {
@@ -853,6 +942,9 @@ export class TabRegistry {
     const tab = this.byTarget.get(targetId);
     if (!tab) {
       return;
+    }
+    if (tab.commits === 0 && !tab.created) {
+      this.vanished.add(targetId);
     }
     tab.close();
     this.byTarget.delete(targetId);
