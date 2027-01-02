@@ -136,7 +136,7 @@ const HINTS: Record<string, string> = {
  * Web pages can contain text that reads like instructions. The random mark means that a page
  * can't fake the end of its own text.
  */
-function fromPage(text: string): string {
+export function fromPage(text: string): string {
   const mark = randomBytes(4).toString("hex");
   return `<web-page-${mark}>\n${text}\n</web-page-${mark}>`;
 }

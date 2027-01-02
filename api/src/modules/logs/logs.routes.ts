@@ -1,9 +1,25 @@
 import { FastifyPluginAsync, FastifyRequest } from "fastify";
-import { LogQuerySchema, ExportLogsSchema, LogQueryInput } from "./logs.schema.js";
+import {
+  LogQuerySchema,
+  ExportLogsSchema,
+  LogQueryInput,
+  RecentErrorsInput,
+} from "./logs.schema.js";
 import { randomUUID } from "crypto";
+import type { Browser } from "puppeteer-core";
 import { $ref } from "../../plugins/schemas.js";
 import { LogQuery } from "../../services/cdp/instrumentation/storage/index.js";
 import { EmitEvent } from "../../types/enums.js";
+
+async function cookieValues(browser: Browser): Promise<string[]> {
+  const session = await browser.target().createCDPSession();
+  try {
+    const { cookies } = await session.send("Storage.getCookies");
+    return cookies.map(({ value }) => value);
+  } finally {
+    await session.detach().catch(() => undefined);
+  }
+}
 
 const logsRoutes: FastifyPluginAsync = async (fastify) => {
   const storage = fastify.cdpService.getInstrumentationLogger()?.getStorage?.();
@@ -45,6 +61,28 @@ const logsRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       return result;
+    },
+  );
+
+  /**
+   * The newest errors, without secrets
+   */
+  fastify.get(
+    "/errors",
+    {
+      schema: {
+        querystring: $ref("RecentErrorsSchema"),
+        tags: ["Logs"],
+        description:
+          "Get the newest console errors and failed requests. Queries of addresses, typed text, cookies and other secrets are taken out.",
+      },
+    },
+    async (request: FastifyRequest<{ Querystring: RecentErrorsInput }>, reply) => {
+      const errors = fastify.cdpService.getInstrumentationLogger().errors;
+      const browser = fastify.cdpService.getBrowserInstance();
+      // Without the browser's cookies, their values could not be hidden.
+      if (!errors || !browser) return reply.code(503).send({ message: "The browser isn't ready." });
+      return errors.recent(request.query.limit, await cookieValues(browser));
     },
   );
 

@@ -205,6 +205,10 @@ describe.runIf(process.env.DOCKER_TESTS)("with real browsers in Docker", () => {
     expect(acted.isError, acted.content[0].text).toBeFalsy();
     await expect.poll(async () => (await frame()).url, { timeout: 10_000 }).toBe(url);
 
+    // That address refuses pages, and the AI can read why it looks broken.
+    const errors = (await tool("read_errors", { browser_key: key })).content[0].text;
+    expect(errors).toContain(`request: HTTP 401 | GET ${url}`);
+
     // Chrome in the image downloads a PDF, and the AI can read it. The container is the only site
     // that a test without internet access has, so it serves the file itself.
     const site = `require("http").createServer((request, response) => {

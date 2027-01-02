@@ -5,7 +5,7 @@ import {
   createBrowserInteractionScript,
   MAX_SCRIPTED_EVENTS_PER_SECOND,
 } from "./browser-interaction-script.js";
-import { BROWSER_INTERACTION_SOURCE } from "./browser-interaction-sanitize.js";
+import { BROWSER_INTERACTION_SOURCE, TYPED_TEXT_SOURCE } from "./browser-interaction-sanitize.js";
 
 function createDom(html: string) {
   const dom = new JSDOM(html, {
@@ -19,8 +19,12 @@ function createDom(html: string) {
   return { dom, binding };
 }
 
-function payloads(binding: ReturnType<typeof vi.fn>) {
+function messages(binding: ReturnType<typeof vi.fn>) {
   return binding.mock.calls.map(([payload]) => JSON.parse(payload as string));
+}
+
+function payloads(binding: ReturnType<typeof vi.fn>) {
+  return messages(binding).filter(({ source }) => source === BROWSER_INTERACTION_SOURCE);
 }
 
 afterEach(() => {
@@ -372,6 +376,43 @@ describe("browser interaction injected script", () => {
     const interactions = payloads(binding).map((payload) => payload.interaction);
     expect(interactions).toHaveLength(1);
     expect(interactions[0]).toMatchObject({ action: "scroll" });
+    dom.window.close();
+  });
+
+  it("reports typed text apart from the interactions, before the page sees the event", () => {
+    const { dom, binding } = createDom(`
+      <input id="name" />
+      <input id="password" type="password" />
+      <input id="agree" type="checkbox" value="yes please" />
+      <div id="note" contenteditable="true"><p>first</p><p>second</p></div>
+      <div id="host"></div>
+    `);
+    const { document, Event } = dom.window;
+    const shadow = document.querySelector("#host")!.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<input value="in a shadow root" />`;
+    document.querySelector<HTMLInputElement>("#name")!.value = "Bob";
+    document.querySelector<HTMLInputElement>("#password")!.value = "hunter2";
+    const seenByPage: number[] = [];
+    dom.window.addEventListener("input", () => seenByPage.push(binding.mock.calls.length), true);
+
+    const change = (field: Element) => {
+      field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+    };
+    for (const id of ["name", "password", "agree", "note"]) {
+      change(document.querySelector(`#${id}`)!);
+    }
+    change(shadow.querySelector("input")!);
+
+    const typed = messages(binding).filter(({ source }) => source === TYPED_TEXT_SOURCE);
+    expect(typed.map(({ text, sensitive }) => [text, sensitive])).toEqual([
+      ["Bob", false],
+      ["hunter2", true],
+      ["first\nsecond", false],
+      ["in a shadow root", false],
+    ]);
+    expect(seenByPage[0]).toBe(1);
+    expect(JSON.stringify(payloads(binding))).not.toMatch(/Bob|hunter2|second|in a shadow/);
     dom.window.close();
   });
 

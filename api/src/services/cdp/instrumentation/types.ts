@@ -24,6 +24,7 @@ export interface ResponseEvent extends BaseBrowserEvent {
   response: {
     status: number;
     url: string;
+    method?: string;
     mimeType?: string;
     headers?: Record<string, string>;
     body?: string;
@@ -55,7 +56,14 @@ export interface ErrorEvent extends BaseBrowserEvent {
     | BrowserEventType.BrowserError
     | BrowserEventType.Error
     | BrowserEventType.RequestFailed;
-  error: { message: string; stack?: string; url?: string };
+  error: {
+    message: string;
+    stack?: string;
+    url?: string;
+    method?: string;
+    /** The page or the browser stopped the request itself. */
+    canceled?: boolean;
+  };
 }
 
 export interface RecordingEvent extends BaseBrowserEvent {

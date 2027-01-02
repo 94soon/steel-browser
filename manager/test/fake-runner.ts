@@ -15,10 +15,8 @@ export interface FakeBrowser {
   createBody?: any;
   chrome: number;
   exit?: string;
-  /** What it answers to anything else, given the URL or not. */
+  /** What it answers to anything else, given the URL or not. A status in it is the HTTP status. */
   answer?: unknown;
-  /** The HTTP status of these answers. */
-  status?: number;
   /** Holds back its answers to anything else. */
   delay?: Promise<void>;
   close(): void;
@@ -120,8 +118,11 @@ async function fakeBrowser(spec: BrowserSpec): Promise<FakeBrowser> {
     browser.requests.push({ method: request.method!, url, headers: request.headers, body });
     const { answer } = browser;
     await browser.delay;
-    response.statusCode = browser.status ?? 200;
-    if (answer) return reply(typeof answer === "function" ? answer(url) : answer);
+    if (answer) {
+      const value = typeof answer === "function" ? answer(url) : answer;
+      if (typeof value.status === "number") response.statusCode = value.status;
+      return reply(value);
+    }
     reply({ from: spec.sessionId, url });
   });
   server.on("upgrade", (request, socket, head) => {
