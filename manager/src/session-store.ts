@@ -8,6 +8,8 @@ export type EndReason =
   | "timeout"
   | "idle"
   | "chrome_update"
+  | "paused"
+  | "made_room"
   | "manager_shutdown"
   | "start_failed"
   | "browser_exited"
@@ -28,6 +30,8 @@ export interface SessionRecord {
   controlKeyHash?: string;
   /** When a person took that key's access away. */
   controlRevokedAt?: number;
+  /** Since when a person uses the browser and the AI waits. The browser itself also knows it. */
+  personSince?: number;
   /** "idle" while the browser starts, as in the steel-browser API. */
   status: "idle" | "live" | "released" | "failed";
   createdAt: number;
@@ -39,6 +43,10 @@ export interface SessionRecord {
   keepUntil?: number;
   /** A person chose to close it then, because it has another Chrome than new browsers get. */
   switchAt?: number;
+  /** Since when everything in the browser stands still. */
+  pausedAt?: number;
+  /** "idle" when nobody used it. One that a person paused goes on only when a person says so. */
+  pausedBy?: "person" | "idle";
   openedBy: Actor;
   lastUsedAt: number;
   lastUsedBy: Actor;

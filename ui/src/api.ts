@@ -9,6 +9,14 @@ import type {
 /** Who did something: an AI app, the dashboard or the API, or a session link. */
 export type Actor = { via: "mcp" | "api" | "link"; app?: string };
 
+/** A site that the browser was kept from, the newest first. */
+export type Warning = {
+  at: string;
+  count: number;
+  site: string;
+  reason: "malicious" | "private_network";
+};
+
 /** A session as the session manager (manager/) or a single steel-browser describes it. */
 export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "duration" | "timeout"> &
   Partial<SessionDetails> & {
@@ -18,11 +26,22 @@ export type Session = Pick<SessionDetails, "id" | "status" | "createdAt" | "dura
     idleTimeout?: number;
     /** Milliseconds until closesAt, by the server's clock. */
     remaining?: number;
-    closesBecause?: "idle" | "timeout" | "chrome_update";
+    closesBecause?: "idle" | "timeout" | "chrome_update" | "paused";
     canExtend?: boolean;
     chromeVersion?: string;
     /** Whether the AI that opened it may still use it. "none" when a person opened it. */
     aiAccess?: "on" | "revoked" | "none";
+    /** Who uses it now, when an AI opened it. The other one waits. */
+    control?: "ai" | "person";
+    /** What the page needs from a person. */
+    needsPerson?: "sign_in" | "bot_check" | "code" | "qr" | "phone_approval";
+    /** What the page asks the person in control. Everything else waits for the answer. */
+    dialog?: { id: string; type: string; message: string };
+    pausedAt?: string;
+    pausedBy?: "person" | "idle";
+    /** How long a pause may last. 0 when browsers close instead. */
+    pauseTimeout?: number;
+    warnings?: Warning[];
     openedBy?: Actor;
     lastUsedAt?: string;
     lastUsedBy?: Actor;
@@ -146,6 +165,21 @@ export function revokeAiAccess(id: string): Promise<Session> {
 /** Only the key that the AI got when it opened the browser works again. */
 export function restoreAiAccess(id: string): Promise<Session> {
   return request<Session>(`/v1/sessions/${encodeURIComponent(id)}/restore`, { method: "POST" });
+}
+
+const change = (action: string) => (id: string) =>
+  request<Session>(`/v1/sessions/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+
+/** The AI waits until it is handed back. */
+export const takeControl = change("take");
+export const handBack = change("hand-back");
+export const answerDialog = (dialog: string, answer: "accept" | "dismiss") =>
+  change(`dialogs/${encodeURIComponent(dialog)}/${answer}`);
+export const pauseSession = change("pause");
+export const resumeSession = change("resume");
+
+export function pauseAll(): Promise<{ paused: number; failed: string[] }> {
+  return request("/v1/sessions/pause", { method: "POST" });
 }
 
 /** Keeps the browser open for 30 minutes more. */

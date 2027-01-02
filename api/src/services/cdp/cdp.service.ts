@@ -86,6 +86,7 @@ import { executeBestEffort, executeCritical, executeOptional } from "./utils/err
 import { ProfileInUseError, releaseStaleProfileLock } from "./utils/profile-lock.js";
 import "./utils/serialize-session-creation.js";
 import { collectSessionData, mergePageStorage, type PagesStorage } from "./utils/session-data.js";
+import { HumanControl } from "../human-control/human-control.js";
 import { TimezoneFetcher } from "../timezone-fetcher.service.js";
 
 const LAUNCH_TIMEOUT_MS = 60_000;
@@ -129,6 +130,8 @@ export class CDPService extends EventEmitter {
   private retryManager: RetryManager;
   private targetInstrumentationManager: TargetInstrumentationManager;
   private instrumentationLogger: BrowserLogger;
+  /** Who uses the browser, and what a person typed in it. */
+  public readonly humanControl = new HumanControl();
 
   private blockedHosts: string[] = [];
   private compiledUrlPatterns: RegExp[] = [];
@@ -208,6 +211,7 @@ export class CDPService extends EventEmitter {
       initialContext: {},
       storage: storage || null,
       enableConsoleLogging: enableConsoleLogging ?? true,
+      control: this.humanControl,
     });
     this.targetInstrumentationManager = new TargetInstrumentationManager(
       this.instrumentationLogger,
@@ -1676,6 +1680,7 @@ export class CDPService extends EventEmitter {
       this.trackedOrigins.clear();
 
       this.instrumentationLogger.resetContext();
+      this.humanControl.clear();
 
       // Reset target instrumentation manager to clear session-specific options
       // (e.g. dangerous logging flags) so they don't leak into the idle browser

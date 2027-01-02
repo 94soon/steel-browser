@@ -164,7 +164,7 @@ describe("browser interaction injected script", () => {
     dom.window.close();
   });
 
-  it("omits input text by default while preserving length and redaction metadata", () => {
+  it("leaves out the text and its length, and marks secret fields", () => {
     const { dom, binding } = createDom(`
       <input id="email" name="email" />
       <input id="password" type="password" />
@@ -185,18 +185,16 @@ describe("browser interaction injected script", () => {
     const interactions = payloads(binding).map((payload) => payload.interaction);
     expect(interactions[0].value).toMatchObject({
       inputType: "text",
-      valueLength: "user@example.com".length,
     });
     expect(interactions[0].value.text).toBeUndefined();
+    expect(interactions[0].value.valueLength).toBeUndefined();
     expect(interactions[1].value).toMatchObject({
       inputType: "password",
-      valueLength: "super-secret".length,
       redacted: true,
     });
     expect(interactions[1].value.text).toBeUndefined();
     expect(interactions[2].value).toMatchObject({
       inputType: "text",
-      valueLength: "123456".length,
       redacted: true,
     });
     expect(interactions[2].value.text).toBeUndefined();
@@ -219,12 +217,10 @@ describe("browser interaction injected script", () => {
 
     const interactions = payloads(binding).map((payload) => payload.interaction);
     expect(interactions[0].value).toMatchObject({
-      valueLength: "4111111111111111".length,
       redacted: true,
     });
     expect(interactions[0].value.text).toBeUndefined();
     expect(interactions[1].value).toMatchObject({
-      valueLength: "secret-from-data-cy".length,
       redacted: true,
     });
     expect(interactions[1].value.text).toBeUndefined();

@@ -14,6 +14,7 @@ export type CommandErrorCode =
   | "download_failed"
   | "pdf_unreadable"
   | "script_error"
+  | "hidden_from_ai"
   | "timeout"
   | "cancelled"
   | "session_ended"
@@ -43,7 +44,9 @@ export type RequestErrorCode =
   | "records_full"
   | "key_conflict"
   | "invalid_operation_token"
-  | "unknown_execution";
+  | "unknown_execution"
+  | "person_in_control"
+  | "read_first";
 
 const STATUS: Record<RequestErrorCode, number> = {
   invalid_request: 400,
@@ -54,6 +57,8 @@ const STATUS: Record<RequestErrorCode, number> = {
   key_conflict: 422,
   invalid_operation_token: 422,
   unknown_execution: 422,
+  person_in_control: 423,
+  read_first: 409,
 };
 
 export function withEffect(error: unknown, effect: CommandEffect): unknown {

@@ -1,8 +1,37 @@
 import { describe, it, expect, vi } from "vitest";
 import { createBrowserLogger } from "./browser-logger.js";
+import { HumanControl } from "../../human-control/human-control.js";
 import { BrowserEventType } from "../../../types/enums.js";
 
 describe("BrowserLogger", () => {
+  it("logs only that a person started and stopped, not what happened in between", () => {
+    const info = vi.fn();
+    const control = new HumanControl();
+    const logger = createBrowserLogger({ baseLogger: { info, error: vi.fn() }, control });
+    const say = (text: string) =>
+      logger.record({
+        type: BrowserEventType.Console,
+        timestamp: "2027-01-01T00:00:00Z",
+        console: { level: "error", text },
+      });
+    control.give("ai");
+    say("before");
+    control.give("person");
+    say("in between");
+    control.give("ai");
+    say("after");
+    expect(info.mock.calls.map(([event]) => event.control?.holder ?? event.console.text)).toEqual([
+      "before",
+      "person",
+      "ai",
+      "after",
+    ]);
+    expect(logger.errors!.recent(10).errors.map(({ message }) => message)).toEqual([
+      "after",
+      "before",
+    ]);
+  });
+
   it("should merge context into events", () => {
     const mockLog = vi.fn();
     const baseLogger = {

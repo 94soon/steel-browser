@@ -9,6 +9,7 @@ import { OAuthServer } from "../src/mcp/oauth.js";
 import { BrowserTools } from "../src/mcp/tools.js";
 import { SessionManager } from "../src/sessions.js";
 import { FakeRunner } from "./fake-runner.js";
+import { openView, serverKey } from "./view-client.js";
 
 const KEY = "alice-key-0123456789";
 
@@ -21,7 +22,8 @@ const TOOL_CALLS: [string, object][] = [
   ["read_errors", {}],
   ["run_script", { script: "1" }],
   ["show_browser", {}],
-  ["live_frame", {}],
+  ["live_open", { key_id: "k", view_key: "v" }],
+  ["live_message", { channel: "c", lane: "watch", number: 1, data: "x" }],
   ["close_browser", {}],
 ];
 
@@ -34,7 +36,11 @@ let logged: string;
 
 async function start(env: Record<string, string> = {}) {
   const log = pino({}, { write: (line: string) => void (logged += line) });
-  sessions = new SessionManager(runner, loadConfig({ API_KEY: KEY, ...env }), log);
+  sessions = new SessionManager(
+    runner,
+    loadConfig({ API_KEY: KEY, PAUSE_TIMEOUT_MS: "0", ...env }),
+    log,
+  );
   const authenticate = apiKeyAuthenticator(KEY);
   tools = await BrowserTools.create({
     sessions,
@@ -176,10 +182,8 @@ describe("a revoked key", () => {
       expect(refused(result), name).toBe(true);
     }
     expect(text(await tool("read_page", { browser_key: key }))).toContain("turned off");
-    expect((await tool("live_frame", { browser_key: key })).structuredContent).toEqual({
-      status: "ended",
-      reason: "revoked",
-    });
+    const view = await openView(tool, key);
+    expect(view).toEqual({ status: "ended", reason: "revoked" });
     expect(browser.requests).toEqual([]);
 
     expect((await api("POST", `/v1/sessions/${id}/commands`, {})).status).toBe(200);
@@ -294,7 +298,9 @@ describe("a browser that nobody uses", () => {
   it("closes, although its live view is open", async () => {
     const { key, id, browser } = await open();
     pass(id, 0.6);
-    await tool("live_frame", { browser_key: key }).catch(() => {});
+    const server = await serverKey(rpc);
+    const view = await openView(tool, key, { server });
+    expect((await view.watch()).value.status).toBe("live");
     await api("GET", `/v1/sessions/${id}/live-details`);
     pass(id, 0.6);
     expect(await state(id)).toMatchObject({ status: "released", endReason: "idle" });

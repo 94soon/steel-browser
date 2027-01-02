@@ -48,14 +48,17 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${PORT:-3000}}
       MANAGER_IN_DOCKER: "true"
       STATE_DIR: /data
+      CHAT_TYPING: ${CHAT_TYPING:-}
       MAX_SESSIONS: ${MAX_SESSIONS:-}
       SESSION_TIMEOUT_MS: ${SESSION_TIMEOUT_MS:-}
       IDLE_TIMEOUT_MS: ${IDLE_TIMEOUT_MS:-}
+      PAUSE_TIMEOUT_MS: ${PAUSE_TIMEOUT_MS:-}
       MAX_SESSION_TIMEOUT_MS: ${MAX_SESSION_TIMEOUT_MS:-}
       BROWSER_MEMORY_MB: ${BROWSER_MEMORY_MB:-}
       BROWSER_DISK_MB: ${BROWSER_DISK_MB:-}
       CHROME_SANDBOX: ${CHROME_SANDBOX:-}
       ALLOW_PRIVATE_NETWORKS: ${ALLOW_PRIVATE_NETWORKS:-}
+      BROWSER_DNS: ${BROWSER_DNS:-}
 
   # Gives the MCP server, and nothing else, a temporary address on the internet. It runs only
   # when asked for, and does not come back after a restart. See connect-claude.sh.

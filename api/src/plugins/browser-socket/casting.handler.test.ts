@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EventEmitter } from "node:events";
 import puppeteer from "puppeteer-core";
 import WebSocket from "ws";
+import { HumanControl } from "../../services/human-control/human-control.js";
 import { handleCastSession } from "./casting.handler.js";
 
 vi.mock("puppeteer-core", () => ({
@@ -70,6 +71,40 @@ describe("handleCastSession cleanup", () => {
         dimensions: { width: 1920, height: 1080 },
       }),
     };
+  });
+
+  it("lets a person act only when the AI isn't using the browser", async () => {
+    const send = vi.fn().mockResolvedValue({});
+    const client = { send, detach: vi.fn().mockResolvedValue(undefined), on: vi.fn() };
+    mockPage.target = () => ({
+      _targetId: "page-1",
+      createCDPSession: vi.fn().mockResolvedValue(client),
+    });
+    const control = new HumanControl();
+    control.give("ai");
+    await handleCastSession(
+      { url: "/v1/sessions/cast?pageId=page-1" } as any,
+      mockSocket,
+      Buffer.alloc(0),
+      mockWss,
+      mockSessionService,
+      { pageId: "page-1" },
+      control,
+    );
+    await upgradePromise;
+    const sent = async (key: string) => {
+      send.mockClear();
+      const event = { type: "keyDown", key, text: key, code: "", keyCode: 0 };
+      mockWs.emit("message", JSON.stringify({ type: "keyEvent", event }));
+      await new Promise((resolve) => setImmediate(resolve));
+      return send.mock.calls.filter(([method]) => method === "Input.dispatchKeyEvent").length;
+    };
+    expect(await sent("a")).toBe(0);
+    control.give("person");
+    for (const key of "482913") expect(await sent(key)).toBe(1);
+    expect(control.values.hide("code 482913")).not.toContain("482913");
+    control.give("ai");
+    expect(await sent("b")).toBe(0);
   });
 
   it("disconnects the browser when the requested pageId is not found", async () => {

@@ -327,12 +327,9 @@ export function installBrowserInteractionLogger(options: BrowserInteractionLogge
     }
     const inputType =
       target instanceof HTMLInputElement ? target.type : target.tagName.toLowerCase();
-    const rawValue = typeof target.value === "string" ? target.value : undefined;
-    const valueLength = typeof rawValue === "string" ? rawValue.length : undefined;
     const sensitive = isSensitiveField(target);
     return {
       inputType,
-      valueLength,
       text: undefined,
       redacted: sensitive || undefined,
       checked:
@@ -482,15 +479,10 @@ export function installBrowserInteractionLogger(options: BrowserInteractionLogge
       if (keyboardEvent.repeat) return;
       if (modifierKeys.has(keyboardEvent.key)) return;
 
-      const target = keyboardEvent.target;
       const isPrintable = typeof keyboardEvent.key === "string" && keyboardEvent.key.length === 1;
       const hasModifier = keyboardEvent.ctrlKey || keyboardEvent.metaKey || keyboardEvent.altKey;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && isContentEditable(target));
-
-      if (isPrintable && !hasModifier && isEditable) return;
+      // Also outside a field, because a page can draw its own.
+      if (isPrintable && !hasModifier) return;
       if (scripted && !underScriptedLimit()) return;
 
       send(keyboardEvent, {

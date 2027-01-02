@@ -68,6 +68,62 @@
         font-weight: 600;
         cursor: pointer;
       }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 8px;
+        min-height: 44px;
+        padding: 0 4px 0 12px;
+        border-top: 1px solid var(--line);
+      }
+      .bar > span {
+        flex: 1;
+        min-width: 140px;
+        padding: 8px 0;
+      }
+      .bar button {
+        color: var(--color-text-info, light-dark(#1b67b2, #80aadd));
+      }
+      #control[data-turn="true"] #who {
+        font-weight: 600;
+      }
+      #control[data-person="true"],
+      #control[data-turn="true"],
+      #dialog,
+      #address {
+        background: var(--surface);
+      }
+      #question {
+        display: block;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      #site {
+        display: block;
+        font-size: 18px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      #notice {
+        color: var(--muted);
+      }
+      #keys {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        /* Smaller text makes iPhones zoom in. */
+        font-size: 16px;
+      }
       #screen {
         display: grid;
         place-items: center;
@@ -80,6 +136,13 @@
         width: 100%;
         height: 100%;
         object-fit: contain;
+      }
+      #screen[data-person="true"] img {
+        cursor: crosshair;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
       }
       #screen.ended {
         aspect-ratio: auto !important;
@@ -106,13 +169,45 @@
         <span id="time"></span>
         <button id="expand" hidden></button>
       </header>
-      <div id="screen">
-        <img id="frame" alt="" hidden />
-        <span id="message"></span>
+      <div id="control" class="bar" hidden>
+        <span id="who" role="status"></span>
+        <button id="back" hidden></button>
+        <button id="reload" hidden></button>
+        <button id="pause"></button>
+        <button id="switch"></button>
       </div>
+      <div id="dialog" class="bar" role="alert" hidden>
+        <span><span id="asks"></span><bdi id="question"></bdi></span>
+        <button id="dismiss"></button>
+        <button id="accept"></button>
+      </div>
+      <div id="address" class="bar" hidden>
+        <span><span id="ask"></span><bdi id="site"></bdi></span>
+        <button id="confirm"></button>
+      </div>
+      <div id="screen">
+        <img id="frame" alt="" draggable="false" hidden />
+        <span id="message"></span>
+        <button id="here" hidden></button>
+      </div>
+      <div id="notice" class="bar" role="status" hidden><span></span></div>
+      <textarea
+        id="keys"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        data-1p-ignore
+        data-lpignore="true"
+        tabindex="-1"
+      ></textarea>
     </main>
     <script type="module">
       /* MCP_APPS_CLIENT */
+    </script>
+    <script type="module">
+      /* VIEW_CHANNEL */
+      globalThis.viewChannel = { openChannel, toText };
     </script>
     <script type="module">
       const TEXT = {
@@ -127,6 +222,8 @@
           gone: "This browser has ended.",
           timeout: "This browser ended because its time ran out.",
           idle: "This browser closed because it wasn't used for a while.",
+          pausedLong: "This browser closed because it was paused for a long time.",
+          madeRoom: "This browser was paused and closed to make room for a new one.",
           revoked: "Access to this browser was turned off in the dashboard.",
           crashed: "This browser closed unexpectedly.",
           failed: "The browser did not open.",
@@ -136,6 +233,39 @@
           minutes: (minutes) => `${minutes} min left`,
           hours: (hours, minutes) => `${hours} hr ${minutes} min left`,
           noFrames: "Can't get the live picture. Trying again…",
+          elsewhere: "This browser is shown in another place now.",
+          here: "Continue here",
+          outdated: "This view is too old. Ask the AI to show the browser again.",
+          noCrypto: "This app can't encrypt the live view. Use the dashboard instead.",
+          aiHas: "The AI is using this browser.",
+          sign_in: "This page asks for a sign-in. It's your turn.",
+          bot_check: "This page checks for bots. It's your turn.",
+          code: "This page asks for a code. It's your turn.",
+          qr: "Scan the QR code with your phone. It's your turn.",
+          phone_approval: "Approve it on your phone. It's your turn.",
+          pausedIdle: "Paused because nobody used it. It goes on when the AI needs it.",
+          pausedPerson: "You paused this browser. The AI can't go on until you resume it.",
+          pause: "Pause",
+          resume: "Resume",
+          busy: "The browser is still busy. Try again soon.",
+          youHave: "You have control. The AI waits and can't see this.",
+          take: "Take control",
+          handBack: "Hand back to AI",
+          back: "Back",
+          reload: "Reload",
+          pageAsks: "This page asks:",
+          leave: "Leave this page?",
+          accept: "OK",
+          dismiss: "Cancel",
+          askSite: "Type into this site?",
+          typeHere: "Type here",
+          typingInto: "You are typing into",
+          keyboard: "Keyboard",
+          unsafe: "You can't type here, because this site has no secure connection (HTTPS).",
+          typingOff: "Typing here is turned off. Type in the dashboard instead.",
+          notSent: "That may not have arrived. Look at the page before you repeat it.",
+          notSwitched: "That did not work. Try again.",
+          notSupported: "This browser was opened before you could take control. Open a new one.",
         },
         ko: {
           connecting: "연결하는 중…",
@@ -148,6 +278,8 @@
           gone: "종료된 브라우저예요.",
           timeout: "시간이 다 되어 종료된 브라우저예요.",
           idle: "한동안 쓰지 않아서 닫힌 브라우저예요.",
+          pausedLong: "오래 일시정지되어 있어서 닫힌 브라우저예요.",
+          madeRoom: "일시정지된 사이에 새 브라우저를 열 자리를 만들려고 닫았어요.",
           revoked: "관리 화면에서 이 브라우저의 접근을 끊었어요.",
           crashed: "브라우저가 예기치 않게 닫혔어요.",
           failed: "브라우저를 열지 못했어요.",
@@ -157,20 +289,61 @@
           minutes: (minutes) => `${minutes}분 남음`,
           hours: (hours, minutes) => `${hours}시간 ${minutes}분 남음`,
           noFrames: "실시간 화면을 가져올 수 없어요. 다시 시도하고 있어요…",
+          elsewhere: "이 브라우저는 지금 다른 곳에서 보고 있어요.",
+          here: "여기서 계속하기",
+          outdated: "오래된 화면이에요. AI에게 브라우저를 다시 보여 달라고 해 주세요.",
+          noCrypto: "이 앱에서는 화면을 암호화할 수 없어요. 관리 화면에서 봐 주세요.",
+          aiHas: "AI가 이 브라우저를 쓰고 있어요.",
+          sign_in: "로그인이 필요해요. 직접 해 주세요.",
+          bot_check: "로봇인지 확인하고 있어요. 직접 해 주세요.",
+          code: "코드를 입력해야 해요. 직접 해 주세요.",
+          qr: "휴대폰으로 QR 코드를 찍어 주세요.",
+          phone_approval: "휴대폰에서 승인해 주세요.",
+          pausedIdle: "한동안 쓰지 않아서 일시정지했어요. AI가 다시 쓰면 이어져요.",
+          pausedPerson: "직접 일시정지한 브라우저예요. 이어서 하기를 눌러야 AI가 계속할 수 있어요.",
+          pause: "일시정지",
+          resume: "이어서 하기",
+          busy: "브라우저가 아직 일하는 중이에요. 잠시 뒤에 다시 시도해 주세요.",
+          youHave: "직접 조작하는 중이에요. AI는 멈춰 있고 이 화면을 볼 수 없어요.",
+          take: "직접 조작하기",
+          handBack: "AI에게 돌려주기",
+          back: "뒤로",
+          reload: "새로고침",
+          pageAsks: "페이지가 묻고 있어요",
+          leave: "이 페이지를 떠날까요?",
+          accept: "확인",
+          dismiss: "취소",
+          askSite: "이 사이트에 입력할까요?",
+          typeHere: "여기에 입력",
+          typingInto: "입력하는 곳",
+          keyboard: "키보드",
+          unsafe: "보안 연결(HTTPS)이 아닌 사이트라서 여기서는 입력할 수 없어요.",
+          typingOff: "여기서는 입력이 꺼져 있어요. 관리 화면에서 입력해 주세요.",
+          notSent: "전달되지 않았을 수 있어요. 다시 하기 전에 화면을 확인해 주세요.",
+          notSwitched: "바꾸지 못했어요. 다시 시도해 주세요.",
+          notSupported: "직접 조작이 생기기 전에 연 브라우저예요. 새로 열어 주세요.",
         },
       };
       const REASONS = {
         timeout: "timeout",
         idle: "idle",
         chrome_update: "switched",
+        paused: "pausedLong",
+        made_room: "madeRoom",
         revoked: "revoked",
         browser_exited: "crashed",
         unresponsive: "crashed",
         disk_limit: "crashed",
         start_failed: "failed",
+        outdated: "outdated",
+        no_crypto: "noCrypto",
       };
+      /** Proves that the other end is the server that made this page. */
+      const SERVER = /* SERVER_KEY */ null;
       /** The shortest time between two requests for a picture. */
       const MIN_INTERVAL_MS = 500;
+      const PERSON_INTERVAL_MS = 50;
+      const RENEW_MS = 5 * 60_000;
       const MAX_BACKOFF_MS = 15_000;
 
       const $ = (id) => document.getElementById(id);
@@ -188,6 +361,26 @@
       let closesBecause;
       let inView = true;
       let wake = () => {};
+      let channel;
+      /** The channel of this view that the server knows, also after it was lost here. */
+      let channelId;
+      let renew = false;
+      /** Undefined when nobody has to wait for the other. */
+      let holder;
+      /** What the page needs from the person. */
+      let needs;
+      /** What the page asks the person, such as with confirm(). */
+      let dialog;
+      /** "person" or "idle", while the browser is paused. */
+      let pausedBy;
+      let allowsTyping = false;
+      /** The tab in the picture. */
+      let tab;
+      /** Where typed text would go, and the sites that the person agreed to. */
+      let focus;
+      let confirmed;
+      let notice;
+      let switching = false;
 
       const setText = (element, value) => {
         if (element.textContent !== value) element.textContent = value;
@@ -206,12 +399,16 @@
       function render() {
         const context = app.getHostContext() ?? {};
         const fullscreen = context.displayMode === "fullscreen";
-        setText($("state"), text[state]);
-        $("state").dataset.live = state === "live";
+        const moves = state === "live" && !pausedBy;
+        setText($("state"), text[state === "elsewhere" || pausedBy ? "paused" : state]);
+        $("state").dataset.live = moves;
         setText($("time"), remainingText());
         setText($("message"), message ? text[message] : "");
         $("message").hidden = !message;
         $("frame").hidden = Boolean(message);
+        $("here").hidden = state !== "elsewhere";
+        setText($("here"), text.here);
+        renderControl();
         $("frame").alt = text.alt;
         $("screen").classList.toggle("ended", state === "ended" && !fullscreen);
         document.querySelector("main").classList.toggle("fullscreen", fullscreen);
@@ -219,6 +416,58 @@
           (state === "ended" && !fullscreen) ||
           !context.availableDisplayModes?.includes("fullscreen");
         setText($("expand"), fullscreen ? text.shrink : text.expand);
+      }
+
+      const isPerson = () => state === "live" && holder === "person" && !pausedBy;
+      const isConfirmed = () =>
+        Boolean(confirmed && focus) &&
+        confirmed.origin === focus.origin &&
+        confirmed.pageOrigin === focus.pageOrigin;
+
+      function renderControl() {
+        const person = isPerson();
+        $("screen").dataset.person = person;
+        $("control").hidden = state !== "live" || !holder;
+        $("control").dataset.person = person;
+        $("control").dataset.turn = !person && !pausedBy && Boolean(needs);
+        const paused = pausedBy && (pausedBy === "person" ? text.pausedPerson : text.pausedIdle);
+        setText($("who"), paused || (person ? text.youHave : text[needs] ?? text.aiHas));
+        setText($("switch"), person ? text.handBack : text.take);
+        setText($("pause"), pausedBy ? text.resume : text.pause);
+        $("switch").hidden = Boolean(pausedBy);
+        $("pause").hidden = person;
+        $("switch").disabled = $("pause").disabled = switching;
+        for (const id of ["back", "reload"]) {
+          $(id).hidden = !person;
+          setText($(id), text[id]);
+        }
+
+        $("dialog").hidden = !person || !dialog;
+        setText($("asks"), text.pageAsks);
+        setText(
+          $("question"),
+          dialog?.message || (dialog?.type === "beforeunload" ? text.leave : ""),
+        );
+        $("dismiss").hidden = dialog?.type === "alert";
+        for (const id of ["accept", "dismiss"]) setText($(id), text[id]);
+
+        const field = person && allowsTyping && focus?.editable ? focus : undefined;
+        $("address").hidden = !field;
+        if (field) {
+          const typing = isConfirmed() && document.activeElement === $("keys");
+          setText(
+            $("ask"),
+            text[!field.safe ? "unsafe" : isConfirmed() ? "typingInto" : "askSite"],
+          );
+          // A field can be in a frame of another site, so this is the site that gets the text.
+          const around = field.origin === field.pageOrigin ? "" : ` (${field.pageOrigin})`;
+          setText($("site"), field.origin + around);
+          $("confirm").hidden = !field.safe || typing;
+          setText($("confirm"), isConfirmed() ? text.keyboard : text.typeHere);
+        }
+        const hint = person && !allowsTyping ? "typingOff" : undefined;
+        $("notice").hidden = state !== "live" || !(notice ?? hint);
+        setText($("notice").firstElementChild, text[notice ?? hint] ?? "");
       }
 
       function applyContext() {
@@ -240,15 +489,96 @@
       function end(reason) {
         state = "ended";
         message = REASONS[reason] ?? "gone";
+        channel = undefined;
         setText($("page"), "");
         render();
       }
 
+      async function call(name, args) {
+        const result = await app.callServerTool({
+          name,
+          arguments: { browser_key: browserKey, ...args },
+        });
+        if (result.isError || !result.structuredContent) throw new Error("No answer");
+        return result.structuredContent;
+      }
+
+      /** What the server says without encryption. True when there is a channel to go on with. */
+      function goOn(status, reason) {
+        if (status === "ended") end(reason);
+        else if (status === "outdated") end("outdated");
+        else if (status === "elsewhere") {
+          state = message = "elsewhere";
+          channel = undefined;
+        } else if (status === "reopen") channel = undefined;
+        else throw new Error("Not ready");
+        render();
+        return false;
+      }
+
+      async function connect(here) {
+        channel = undefined;
+        const opened = await viewChannel.openChannel(SERVER, browserKey, (keys) =>
+          call("live_open", { ...keys, previous: channelId, here }),
+        );
+        if (!opened.send) return goOn(opened.status, opened.reason);
+        channel = opened;
+        channelId = opened.id;
+        renew = false;
+        return true;
+      }
+
+      /** One after the other, and never while the channel is being changed. */
+      let acting = Promise.resolve();
+      const inTurn = (run) => {
+        const result = acting.then(run);
+        acting = result.catch(() => {});
+        return result;
+      };
+      const act = (action) =>
+        inTurn(async () => {
+          // Not sent again when it fails, because it may have arrived.
+          if (!channel) return { problem: "not_connected" };
+          const { value } = await channel.send("act", action, (sent) => call("live_message", sent));
+          if (value.status) {
+            goOn(value.status, value.reason);
+            return { problem: "not_connected" };
+          }
+          return value;
+        }).catch((error) => {
+          console.debug("live view", error.name);
+          return { problem: "not_connected" };
+        });
+
+      function show({ value, picture }) {
+        state = "live";
+        ({ remaining, closesBecause } = value);
+        allowsTyping = value.typing;
+        ({ needs, dialog } = value);
+        if (pausedBy !== value.paused) notice = undefined;
+        pausedBy = value.paused;
+        if (holder !== value.holder) {
+          holder = value.holder;
+          notice = focus = confirmed = undefined;
+          queue.length = 0;
+          $("keys").blur();
+        }
+        if (value.version) {
+          $("frame").src = `data:image/jpeg;base64,${viewChannel.toText(picture)}`;
+          tab = value.target;
+          // Page titles and addresses come from websites, so they are set as plain text.
+          setText($("page"), value.title || value.url);
+          if (isPerson() && allowsTyping && $("page").title !== value.url) void findFocus();
+          $("page").title = value.url;
+        }
+      }
+
       async function follow() {
         let version;
+        let shown;
         let backoff = 0;
         while (state !== "ended") {
-          if (!watching()) {
+          if (!watching() || state === "elsewhere") {
             // Pictures that nobody sees would only cost traffic.
             if (state === "live") state = "paused";
             render();
@@ -257,27 +587,24 @@
           }
           const startedAt = Date.now();
           try {
-            const result = await app.callServerTool({
-              name: "live_frame",
-              arguments: { browser_key: browserKey, version },
-            });
-            const next = result.structuredContent;
-            if (result.isError || !next) throw new Error("No picture");
-            if (next.status === "ended") return end(next.reason);
-            if (next.status === "retry") throw new Error("Not ready");
-            backoff = 0;
-            state = "live";
-            ({ remaining, closesBecause } = next);
-            if (next.image) {
-              version = next.version;
-              $("frame").src = `data:image/jpeg;base64,${next.image}`;
-              // Page titles and addresses come from websites, so they are set as plain text.
-              setText($("page"), next.title || next.url);
-              $("page").title = next.url;
+            if (!channel || renew || startedAt - channel.openedAt > RENEW_MS) {
+              if (!(await inTurn(() => connect()))) continue;
             }
-            message = version ? undefined : "connecting";
+            const result = await channel.send("watch", { version, state: shown }, (sent) =>
+              call("live_message", sent),
+            );
+            if (result.value.status !== "live") {
+              if (!goOn(result.value.status, result.value.reason)) continue;
+            }
+            backoff = 0;
+            shown = result.value.state;
+            version = result.value.version ?? version;
+            show(result);
+            // There may be no picture from before the pause.
+            message = version || pausedBy ? undefined : "connecting";
+            $("frame").style.visibility = version ? "" : "hidden";
           } catch (error) {
-            console.debug("live_frame", error);
+            console.debug("live view", error.name);
             backoff = Math.min(MAX_BACKOFF_MS, backoff * 2 || 1000);
             if (backoff > 4000) {
               state = "connecting";
@@ -285,8 +612,201 @@
             }
           }
           render();
-          await sleep(Math.max(backoff, MIN_INTERVAL_MS - (Date.now() - startedAt)));
+          const interval = isPerson() ? PERSON_INTERVAL_MS : MIN_INTERVAL_MS;
+          await sleep(Math.max(backoff, interval - (Date.now() - startedAt)));
         }
+      }
+
+      /** A new page can have put the cursor into a field by itself. */
+      async function findFocus() {
+        const answer = await act({ do: "focus", target: tab });
+        if (answer.focus) focus = answer.focus;
+        render();
+      }
+
+      /** What the person did and the server doesn't know yet. */
+      const queue = [];
+      let sending = false;
+      /** What fits into one message. All messages have the same size. */
+      const MAX_BATCH = 1500;
+      const MAX_TEXT = 200;
+
+      function push(event) {
+        const last = queue.at(-1);
+        if (event.type === "move" && last?.type === "move") queue.pop();
+        if (event.type === "wheel" && last?.type === "wheel") {
+          queue.pop();
+          event.dx += last.dx;
+          event.dy += last.dy;
+        }
+        queue.push(event);
+        void sendQueue();
+      }
+
+      async function sendQueue() {
+        if (sending) return;
+        sending = true;
+        while (queue.length > 0 && isPerson() && tab) {
+          const events = [];
+          let size = 0;
+          const bytes = (event) => new TextEncoder().encode(JSON.stringify(event)).length + 1;
+          do {
+            size += bytes(queue[0]);
+            events.push(queue.shift());
+          } while (queue.length > 0 && size + bytes(queue[0]) < MAX_BATCH);
+          const answer = await act({
+            do: "input",
+            target: tab,
+            events,
+            confirmed: confirmed && { origin: confirmed.origin, pageOrigin: confirmed.pageOrigin },
+          });
+          if (answer.focus) focus = answer.focus;
+          if (answer.done) notice = undefined;
+          else {
+            // The rest was meant for a page that may not be there any more.
+            queue.length = 0;
+            // An open dialog says by itself why nothing else arrives.
+            if (!dialog) notice = answer.problem === "typing_off" ? "typingOff" : "notSent";
+            confirmed = undefined;
+            resetKeys();
+            if (allowsTyping) void findFocus();
+          }
+          render();
+        }
+        queue.length = 0;
+        sending = false;
+      }
+
+      const modifiersOf = (event) =>
+        // The browser runs on Linux, where Control does what Command does on a Mac.
+        (event.altKey ? 1 : 0) |
+        (event.ctrlKey || event.metaKey ? 2 : 0) |
+        (event.shiftKey ? 8 : 0);
+
+      /** Where in the picture it was, as parts of its width and height. */
+      function place(event) {
+        const frame = $("frame");
+        const box = frame.getBoundingClientRect();
+        const scale = Math.min(box.width / frame.naturalWidth, box.height / frame.naturalHeight);
+        const width = frame.naturalWidth * scale;
+        const height = frame.naturalHeight * scale;
+        const x = (event.clientX - box.left - (box.width - width) / 2) / width;
+        const y = (event.clientY - box.top - (box.height - height) / 2) / height;
+        const inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+        return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)), width, inside };
+      }
+
+      /** What was pressed: a mouse drags, and a finger scrolls or taps. */
+      let pressed;
+      let lastClick = { time: 0, x: 0, y: 0, count: 0 };
+      function clicksAt(event) {
+        const near = Math.hypot(event.clientX - lastClick.x, event.clientY - lastClick.y) < 8;
+        const again = near && event.timeStamp - lastClick.time < 400 && lastClick.count < 3;
+        const count = again ? lastClick.count + 1 : 1;
+        lastClick = { time: event.timeStamp, x: event.clientX, y: event.clientY, count };
+        return count;
+      }
+
+      function onPointer(event) {
+        if (!isPerson() || !$("frame").naturalWidth) return;
+        // Keeps the keyboard of a phone open.
+        event.preventDefault();
+        const { x, y, width, inside } = place(event);
+        const at = { x, y, modifiers: modifiersOf(event) };
+        const isFinger = event.pointerType === "touch";
+        if (event.type === "pointerdown") {
+          if (!inside || event.button !== 0 || pressed) return;
+          $("frame").setPointerCapture(event.pointerId);
+          const { clientX, clientY } = event;
+          pressed = {
+            id: event.pointerId,
+            clientX,
+            clientY,
+            moved: false,
+            clicks: clicksAt(event),
+          };
+          if (!isFinger) push({ type: "down", ...at, clicks: pressed.clicks });
+        } else if (event.type === "pointermove") {
+          if (pressed && pressed.id !== event.pointerId) return;
+          if (!isFinger) return inside || pressed ? push({ type: "move", ...at }) : undefined;
+          if (!pressed) return;
+          const [dx, dy] = [pressed.clientX - event.clientX, pressed.clientY - event.clientY];
+          if (!pressed.moved && Math.hypot(dx, dy) < 8) return;
+          // As far as the finger moved, on a page that is larger than its picture.
+          const scale = 1280 / width;
+          push({ type: "wheel", ...at, dx: dx * scale, dy: dy * scale });
+          Object.assign(pressed, { clientX: event.clientX, clientY: event.clientY, moved: true });
+        } else {
+          if (pressed?.id !== event.pointerId) return;
+          const { moved, clicks } = pressed;
+          pressed = undefined;
+          const cancelled = event.type === "pointercancel";
+          if (isFinger && !moved && !cancelled) {
+            push({ type: "move", ...at });
+            push({ type: "down", ...at, clicks });
+          }
+          if (!isFinger || (!moved && !cancelled)) push({ type: "up", ...at, clicks });
+        }
+      }
+
+      /**
+       * Typed text goes through a field that nobody sees, and what changes in it is sent. That
+       * works with every keyboard, also those that replace letters they wrote before.
+       */
+      const START = "\u200b";
+      let typed = START;
+      let composing = false;
+      function resetKeys() {
+        composing = false;
+        $("keys").value = typed = START;
+        $("keys").setSelectionRange(1, 1);
+      }
+
+      const pushKey = (key, modifiers = 0) => push({ type: "key", key, modifiers });
+      function pushText(added) {
+        const [line, ...lines] = added.split(/\r?\n/);
+        const letters = [...line];
+        for (let i = 0; i < letters.length; i += MAX_TEXT) {
+          push({ type: "text", text: letters.slice(i, i + MAX_TEXT).join("") });
+        }
+        if (lines.length > 0) {
+          pushKey("Enter");
+          pushText(lines.join("\n"));
+        }
+      }
+
+      function onInput() {
+        if (composing) return;
+        if (!isPerson() || !isConfirmed()) return resetKeys();
+        const now = [...$("keys").value];
+        const before = [...typed];
+        let same = 0;
+        while (same < now.length && now[same] === before[same]) same++;
+        for (let i = same; i < before.length; i++) pushKey("Backspace");
+        const added = now.slice(same).join("").replaceAll(START, "");
+        if (added) pushText(added);
+        typed = $("keys").value;
+        if (!typed.startsWith(START) || /\n/.test(typed)) resetKeys();
+      }
+
+      function onKey(event) {
+        if (event.isComposing || event.keyCode === 229) return;
+        const modifiers = modifiersOf(event);
+        const isLetter = [...event.key].length === 1;
+        // On many keyboards, AltGr writes signs such as @, and looks like Control and Alt.
+        const isShortcut = (modifiers & 2) !== 0 && isLetter && !event.getModifierState("AltGraph");
+        // Pasted text comes as a change of the field.
+        if (isShortcut && event.key.toLowerCase() === "v") return;
+        if (isLetter && !isShortcut) return;
+        if (
+          ["Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Process"].includes(event.key)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (!isPerson() || !isConfirmed()) return;
+        pushKey(event.key, modifiers);
+        resetKeys();
       }
 
       app.ontoolresult = ({ content, isError }) => {
@@ -297,6 +817,7 @@
         if (!key) return end();
         if (browserKey) return;
         browserKey = key;
+        if (!globalThis.crypto?.subtle) return end("no_crypto");
         follow();
       };
       app.ontoolcancelled = () => {
@@ -313,6 +834,87 @@
           .requestDisplayMode({ mode: fullscreen ? "inline" : "fullscreen" })
           .catch((error) => console.debug("display mode", error));
       });
+      const PROBLEMS = {
+        not_supported: "notSupported",
+        downloading: "busy",
+        still_working: "busy",
+      };
+      async function change(action) {
+        switching = true;
+        render();
+        // Everything that was done before goes first.
+        const answer = await act({ do: action });
+        switching = false;
+        if (answer.done) renew = true;
+        else notice = PROBLEMS[answer.problem] ?? "notSwitched";
+        render();
+      }
+      $("switch").addEventListener("click", () => change(isPerson() ? "hand_back" : "take"));
+      $("pause").addEventListener("click", () => change(pausedBy ? "resume" : "pause"));
+      for (const id of ["accept", "dismiss"]) {
+        $(id).addEventListener("click", async () => {
+          if (!dialog) return;
+          const { target, id: asked } = dialog;
+          // Another click must not answer a question that comes after this one.
+          dialog = undefined;
+          render();
+          const events = [{ type: "dialog", id: asked, accept: id === "accept" }];
+          const answer = await act({ do: "input", target, events });
+          if (!answer.done) notice = "notSent";
+          render();
+        });
+      }
+      for (const id of ["back", "reload"]) {
+        $(id).addEventListener("click", () => push({ type: id }));
+      }
+      $("here").addEventListener("click", async () => {
+        await inTurn(() => connect(true)).catch(() => {});
+        if (channel) state = message = "connecting";
+        render();
+        wake();
+      });
+      $("confirm").addEventListener("click", () => {
+        confirmed = focus;
+        resetKeys();
+        $("keys").focus({ preventScroll: true });
+        render();
+      });
+      for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+        $("frame").addEventListener(type, onPointer);
+      }
+      // Keeps the focus where it is, and a phone from showing its own menu.
+      for (const type of ["mousedown", "touchstart", "contextmenu"]) {
+        $("frame").addEventListener(type, (event) => isPerson() && event.preventDefault(), {
+          passive: false,
+        });
+      }
+      $("frame").addEventListener(
+        "wheel",
+        (event) => {
+          if (!isPerson()) return;
+          event.preventDefault();
+          const { x, y } = place(event);
+          const lines = event.deltaMode === 0 ? 1 : 40;
+          push({
+            type: "wheel",
+            x,
+            y,
+            modifiers: modifiersOf(event),
+            dx: event.deltaX * lines,
+            dy: event.deltaY * lines,
+          });
+        },
+        { passive: false },
+      );
+      $("keys").addEventListener("keydown", onKey);
+      $("keys").addEventListener("input", onInput);
+      $("keys").addEventListener("compositionstart", () => (composing = true));
+      $("keys").addEventListener("compositionend", () => {
+        composing = false;
+        onInput();
+      });
+      $("keys").addEventListener("focus", render);
+      $("keys").addEventListener("blur", render);
       $("frame").addEventListener("load", ({ target }) => {
         $("screen").style.aspectRatio = `${target.naturalWidth} / ${target.naturalHeight}`;
       });

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { Config } from "../config.js";
+import { dnsServers, type Config } from "../config.js";
 import { DockerRunner } from "./docker.js";
 
 export async function dockerRunner(config: Config): Promise<DockerRunner> {
@@ -11,6 +11,7 @@ export async function dockerRunner(config: Config): Promise<DockerRunner> {
     instanceName: config.INSTANCE_NAME,
     sandboxProfile: config.CHROME_SANDBOX ? await readFile(sandboxProfile, "utf8") : undefined,
     firewallImage: config.ALLOW_PRIVATE_NETWORKS ? undefined : config.FIREWALL_IMAGE,
+    dns: dnsServers(config),
     selfContainer: config.MANAGER_IN_DOCKER ? config.MANAGER_CONTAINER : undefined,
   });
 }

@@ -1,6 +1,9 @@
 import { hostname } from "node:os";
 import { z } from "zod";
 
+/** Cloudflare's servers for families, in the variant that only leaves out malware. */
+const SAFE_DNS = "1.1.1.2,1.0.0.2";
+
 const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 
 const envSchema = z.object({
@@ -19,14 +22,22 @@ const envSchema = z.object({
     .optional(),
   // Adds a tool that lets an AI run any JavaScript in a page.
   MCP_ALLOW_SCRIPTS: z.stringbool().default(false),
+  // Lets a person type in the live view inside a chat. Off until that was tried in the real apps.
+  CHAT_TYPING: z.stringbool().default(false),
   MAX_SESSIONS: positiveInt(3),
   SESSION_TIMEOUT_MS: positiveInt(30 * 60_000),
   MAX_SESSION_TIMEOUT_MS: positiveInt(24 * 60 * 60_000).pipe(
     // Longer delays overflow setTimeout.
     z.number().max(2 ** 31 - 1),
   ),
-  // When a session ends because neither an AI nor a person uses it.
+  // When a browser is paused because neither an AI nor a person uses it.
   IDLE_TIMEOUT_MS: positiveInt(15 * 60_000),
+  // How long a browser stays paused before it closes. With 0, one that nobody uses closes at once.
+  PAUSE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(60 * 60_000),
   INSTANCE_NAME: z
     .string()
     // Longer names don't fit in a host name together with the session's ID.
@@ -40,6 +51,12 @@ const envSchema = z.object({
   CHROME_SANDBOX: z.stringbool().default(true),
   // Lets browsers open addresses on the home or office network.
   ALLOW_PRIVATE_NETWORKS: z.stringbool().default(false),
+  // The DNS servers of the browsers, separated by commas. Left out, they are Cloudflare's, which
+  // don't answer for dangerous sites. "system" means those of this computer.
+  BROWSER_DNS: z
+    .string()
+    .regex(/^(system|[\d.:a-f]+(\s*,\s*[\d.:a-f]+)*)$/i, "Use IP addresses, or the word system.")
+    .optional(),
   FIREWALL_IMAGE: z.string().default("steel-session-manager:local"),
   DOCKER_SOCKET: z.string().default("/var/run/docker.sock"),
   // Where the list of sessions is kept, so that the next manager can go on with them. Without it,
@@ -52,6 +69,16 @@ const envSchema = z.object({
 });
 
 export type Config = Omit<z.infer<typeof envSchema>, "PUBLIC_URL"> & { PUBLIC_URL: string };
+
+/** Undefined for the DNS servers of this computer. */
+export function dnsServers(
+  config: Pick<Config, "BROWSER_DNS" | "ALLOW_PRIVATE_NETWORKS">,
+): string[] | undefined {
+  // Whoever opens the home network probably also uses names that only its router knows.
+  const fallback = config.ALLOW_PRIVATE_NETWORKS ? "system" : SAFE_DNS;
+  const servers = config.BROWSER_DNS ?? fallback;
+  return servers === "system" ? undefined : servers.split(",").map((server) => server.trim());
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   // Compose passes unset variables as empty strings.
