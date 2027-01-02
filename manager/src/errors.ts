@@ -3,6 +3,8 @@ export class ApiError extends Error {
     readonly statusCode: number,
     readonly code: string,
     message: string,
+    /** For the log only. */
+    readonly reason?: string,
   ) {
     super(message);
   }

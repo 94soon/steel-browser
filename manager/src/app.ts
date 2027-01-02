@@ -15,6 +15,7 @@ import type { ChromeWatch } from "./chrome-watch.js";
 import { z } from "zod";
 import { ApiError, notFound } from "./errors.js";
 import { proxyRequest, proxyUpgrade, refuseUpgrade } from "./proxy.js";
+import { logFailures, newRequestId } from "./request-log.js";
 import { shuttingDown, type SessionManager } from "./sessions.js";
 
 declare module "fastify" {
@@ -75,6 +76,14 @@ const switchSchema = z.object({ minutes: z.number().min(0).max(60).default(5) })
 const LINK: Actor = { via: "link" };
 const actor = ({ app }: Principal): Actor => ({ via: "api", ...(app && { app }) });
 
+/** Passes a request's number on, and notes why the browser could not be reached. */
+const logged = (request: FastifyRequest) => ({
+  requestId: request.id,
+  onFailure: (reason: string) => {
+    request.failure = { code: "browser_unreachable", reason };
+  },
+});
+
 function splitUrl(url: string): { path: string; query: string } {
   const index = url.indexOf("?");
   return index < 0
@@ -91,15 +100,21 @@ export async function buildApp({
 }: AppOptions) {
   const app = Fastify({
     ...(loggerInstance ? { loggerInstance } : { logger: false }),
-    // Session links hold a token, so requests are not logged.
+    // Session links hold a token, so only failures are logged, without their address.
     logController: new LogController({ disableRequestLogging: true }),
+    genReqId: newRequestId,
     bodyLimit: MAX_CREATE_BODY,
     forceCloseConnections: true,
   });
+  logFailures(app);
 
   app.setErrorHandler<FastifyError>((error, request, reply) => {
     const status = error.statusCode ?? 500;
     if (status >= 500) request.log.error({ err: error }, "Request failed");
+    request.failure = {
+      code: error.code,
+      reason: error instanceof ApiError ? error.reason : undefined,
+    };
     const known = error instanceof ApiError || status < 500;
     return reply.code(status).send({
       success: false,
@@ -222,7 +237,13 @@ export async function buildApp({
           reply.raw.once("close", work.done);
         }
         reply.hijack();
-        proxyRequest(request.raw, reply.raw, endpoints.api, `/${rest.join("/")}${query}`);
+        proxyRequest(
+          request.raw,
+          reply.raw,
+          endpoints.api,
+          `/${rest.join("/")}${query}`,
+          logged(request),
+        );
       };
       bodyless.all("/v1/sessions/:id/*", forward);
     });
@@ -241,10 +262,13 @@ export async function buildApp({
       // Chrome DevTools can't start in a sandbox. The dashboard opens it in its own tab, which
       // doesn't share its session storage, and the dashboard's own frames are always sandboxed.
       const target = rest.slice("/cdp".length) + query;
-      proxyRequest(request.raw, reply.raw, cdp, target, { sandbox: false });
+      proxyRequest(request.raw, reply.raw, cdp, target, {
+        ...logged(request),
+        sandbox: false,
+      });
     } else if (LINK_PAGES.includes(rest)) {
       reply.hijack();
-      proxyRequest(request.raw, reply.raw, target, rest + query);
+      proxyRequest(request.raw, reply.raw, target, rest + query, logged(request));
     } else {
       throw notFound();
     }
@@ -259,6 +283,8 @@ export async function buildApp({
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
+    const refused = (status: number, reason: string, sessionId?: string) =>
+      app.log.info({ route: "WebSocket", status, reason, sessionId }, "Request refused");
     try {
       if (sessions.isClosing) throw shuttingDown();
       const { path, query } = splitUrl(request.url ?? "");
@@ -267,16 +293,26 @@ export async function buildApp({
       const session = sessions.byLink(id, token);
       const { api: target, cdp } = sessions.liveEndpoints(session);
       const onUse = () => sessions.touch(session, LINK);
+      const onFailure = (cause: string) => refused(502, cause, session.id);
       const rest = `/${segments.join("/")}`;
       if (rest.startsWith("/cdp/")) {
-        proxyUpgrade(request, socket, head, cdp, rest.slice("/cdp".length) + query, onUse);
+        proxyUpgrade(
+          request,
+          socket,
+          head,
+          cdp,
+          rest.slice("/cdp".length) + query,
+          onUse,
+          onFailure,
+        );
       } else if (LINK_SOCKETS.test(rest)) {
-        proxyUpgrade(request, socket, head, target, rest + query, onUse);
+        proxyUpgrade(request, socket, head, target, rest + query, onUse, onFailure);
       } else {
         throw notFound();
       }
     } catch (error) {
       if (!(error instanceof ApiError)) app.log.error({ err: error }, "Upgrade failed");
+      else refused(error.statusCode, error.code);
       refuseUpgrade(socket, error instanceof ApiError ? error.statusCode : 500);
     }
   });
