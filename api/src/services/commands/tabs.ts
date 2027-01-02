@@ -88,6 +88,7 @@ interface Answer {
   url: string;
   pdf: boolean;
   attachment: boolean;
+  at: number;
 }
 
 function answerOf({ response }: Protocol.Network.ResponseReceivedEvent): Answer {
@@ -98,6 +99,7 @@ function answerOf({ response }: Protocol.Network.ResponseReceivedEvent): Answer 
     url: withoutFragment(response.url),
     pdf: response.mimeType === "application/pdf",
     attachment: /^\s*attachment/i.test(disposition ?? ""),
+    at: Date.now(),
   };
 }
 
@@ -267,6 +269,11 @@ export class Tab {
       this.settle();
     }
     return this.navigation !== null;
+  }
+
+  /** Whether the site answered since then with something that didn't become a page. */
+  answeredWithFile(since: number): boolean {
+    return !!this.answer && this.answer.at >= since && this.answer.at > this.committedAt;
   }
 
   /** When the page that is loading now was asked for, or 0. */

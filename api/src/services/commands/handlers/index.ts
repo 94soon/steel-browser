@@ -64,7 +64,7 @@ export async function execute(ctx: Context, command: Command): Promise<CommandRe
   try {
     const result = await dispatch(ctx, command);
     return result.ok && before
-      ? await arrivals(ctx, before, { mark, vanished }, await settle(ctx, result, since))
+      ? await arrivals(ctx, before, { mark, vanished, since }, await settle(ctx, result, since))
       : result;
   } catch (error) {
     return failed(error, ctx.job.touched ? "unknown" : "none");
@@ -76,7 +76,7 @@ export async function execute(ctx: Context, command: Command): Promise<CommandRe
 async function arrivals(
   ctx: Context,
   before: ReadonlySet<string>,
-  { mark, vanished }: { mark: number; vanished: number },
+  { mark, vanished, since }: { mark: number; vanished: number; since: number },
   result: CommandResult,
 ): Promise<CommandResult> {
   if (!result.ok) {
@@ -85,7 +85,9 @@ async function arrivals(
   const { downloads, tabs } = ctx.active;
   const arrived = () => tabs.openedSince(before, STEP_MS, () => ending(ctx));
   let opened = await arrived();
-  if (tabs.countVanished() > vanished) {
+  const tab = ctx.job.tab ? tabs.get(ctx.job.tab) : undefined;
+  // Chrome may report a download only after the page load that it ended.
+  if (tabs.countVanished() > vanished || tab?.answeredWithFile(since)) {
     await sleep(ctx, DOWNLOAD_START_MS, () => downloads.since(mark).length > 0, 10);
   }
   if (downloads.since(mark).length > 0) {

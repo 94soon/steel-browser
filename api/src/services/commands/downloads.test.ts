@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -131,18 +132,23 @@ describe("downloads", () => {
     const previous = await browser.pages();
     await browser.newPage();
     await Promise.all(previous.map((page) => page.close()));
-    engine = new CommandEngine({
+    engine = create(events);
+  });
+
+  function create(session: CDPSession) {
+    const created = new CommandEngine({
       browser: () => browser,
       waitForPageSetup: async () => undefined,
       endSession: async () => undefined,
       filesRoot: () => downloads,
-      downloadEvents: () => events,
+      downloadEvents: () => session,
       released: () => false,
       quickActionsDone: async () => undefined,
     });
-    engine.prepare(SESSION);
-    engine.browserReady();
-  });
+    created.prepare(SESSION);
+    created.browserReady();
+    return created;
+  }
 
   afterEach(() => engine.sessionEnded());
 
@@ -221,6 +227,19 @@ describe("downloads", () => {
     );
     // Going back to it must not keep the tab from the site's other pages.
     expect((await run(open("/")))[0]).toMatchObject({ ok: true, url: `${base}/` });
+  });
+
+  test("a click waits for a download that Chrome reports late", async () => {
+    const late = new EventEmitter();
+    const names = ["Browser.downloadWillBegin", "Browser.downloadProgress"] as const;
+    for (const name of names) {
+      events.on(name, (event) => setTimeout(() => late.emit(name, event), 200));
+    }
+    engine.sessionEnded();
+    engine = create(late as unknown as CDPSession);
+    const [, clicked] = await run(open("/"), click("Bill"));
+    expect(clicked).toMatchObject({ ok: true, downloads: [{ file: "bill.pdf" }] });
+    names.forEach((name) => events.removeAllListeners(name));
   });
 
   test("a PDF that the site wants saved leaves the page as it is", async () => {
